@@ -41,3 +41,44 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  wasm-and-web:
+    name: Emscripten WASM & Web App
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build WebAssembly module
+        working-directory: engine
+        run: |
+          cmake --preset wasm
+          cmake --build --preset wasm
+
+      - name: Run WASM Node smoke test
+        working-directory: engine
+        run: node wasm/smoke_test.mjs
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck and build web app
+        working-directory: web
+        run: npm run build

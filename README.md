@@ -4,7 +4,7 @@
 
 A high-performance financial strategy backtesting, parameter optimization, and market replay studio powered by a **C++20 / WebAssembly** compute core and a **TypeScript / React** interactive frontend.
 
-> **Status:** Active development — Phase 3 (WebAssembly bridge & web app)
+> **Status:** Active development — Phase 4 (Interactive charts & live parameter sliders)
 
 ## Why ChronoTape?
 
@@ -99,12 +99,29 @@ ctest --preset release
 ./build/release/chronotape_bench
 ```
 
+## Build & Run (WebAssembly + Web UI)
+
+Requires [Emscripten (`emsdk`)](https://emscripten.org/) with `EMSDK` set and Node.js 20+:
+
+```bash
+# 1. Compile the C++20 core to WebAssembly
+cd engine
+cmake --preset wasm
+cmake --build --preset wasm
+node wasm/smoke_test.mjs
+
+# 2. Sync WASM artifacts and start the Vite dev server
+cd ../web
+npm install
+npm run dev
+```
+
 ## Roadmap
 
 - [x] **Phase 0:** Repository setup, C++20 CMake presets, GoogleTest & GitHub Actions CI
 - [x] **Phase 1:** SoA `TimeSeries`, zero-copy CSV parser & `O(N)` indicators (`SMA`, `EMA`, `RSI`, `Bollinger`)
 - [x] **Phase 2:** Deterministic backtest engine, risk metrics, 2D Grid Search optimizer, CLI & benchmarks
-- [ ] **Phase 3:** Emscripten WebAssembly bindings, Vite/React app & Web Worker integration
+- [x] **Phase 3:** Emscripten WebAssembly bindings, Vite/React app & Web Worker integration
 - [ ] **Phase 4:** Interactive candlestick/equity charts, live parameter sliders & drag-and-drop CSV loader
 - [ ] **Phase 5:** Interactive 2D heatmap, pure JS reference engine, parity tests & live speed toggle
 - [ ] **Phase 6:** Market Replay (`1x–100x`), C++ performance profiling pass & GitHub Pages launch
