@@ -20,6 +20,7 @@ option(CHRONOTAPE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehavi
 add_library(chronotape_core STATIC
     src/version.cpp
     src/time_series.cpp
+    src/csv_parser.cpp
 )
 add_library(chronotape::core ALIAS chronotape_core)
 
@@ -66,6 +67,7 @@ if(CHRONOTAPE_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_executable(chronotape_tests
         tests/test_smoke.cpp
         tests/test_time_series.cpp
+        tests/test_csv_parser.cpp
     )
     target_link_libraries(chronotape_tests
         PRIVATE
