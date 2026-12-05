@@ -22,6 +22,8 @@ add_library(chronotape_core STATIC
     src/time_series.cpp
     src/csv_parser.cpp
     src/indicators.cpp
+    src/strategy.cpp
+    src/backtester.cpp
 )
 add_library(chronotape::core ALIAS chronotape_core)
 
@@ -70,6 +72,7 @@ if(CHRONOTAPE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/test_time_series.cpp
         tests/test_csv_parser.cpp
         tests/test_indicators.cpp
+        tests/test_backtester.cpp
     )
     target_link_libraries(chronotape_tests
         PRIVATE
