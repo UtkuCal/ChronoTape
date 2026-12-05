@@ -14,8 +14,9 @@ engine/build/
 *.ilk
 *.exp
 
-# Generated WASM artifacts (built by CI / local script)
+# Generated WASM & synced sample assets (built by CI / local script)
 web/public/wasm/
+web/public/samples/
 web/src/wasm/generated/
 
 # CMake & Ninja
