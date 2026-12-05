@@ -37,6 +37,18 @@
       "cacheVariables": {
         "CHRONOTAPE_ENABLE_SANITIZERS": "ON"
       }
+    },
+    {
+      "name": "wasm",
+      "displayName": "WebAssembly (Emscripten Release)",
+      "inherits": "base",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CHRONOTAPE_BUILD_TESTS": "OFF",
+        "CHRONOTAPE_BUILD_CLI": "OFF",
+        "CHRONOTAPE_BUILD_BENCHMARKS": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -51,6 +63,10 @@
     {
       "name": "asan",
       "configurePreset": "asan"
+    },
+    {
+      "name": "wasm",
+      "configurePreset": "wasm"
     }
   ],
   "testPresets": [

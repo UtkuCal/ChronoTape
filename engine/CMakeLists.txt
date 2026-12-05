@@ -118,3 +118,25 @@ if(CHRONOTAPE_BUILD_BENCHMARKS AND NOT EMSCRIPTEN)
         target_compile_options(chronotape_bench PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endif()
+
+# ------------------------------------------------------------------------------
+# WebAssembly Module (Emscripten embind)
+# ------------------------------------------------------------------------------
+if(EMSCRIPTEN)
+    add_executable(chronotape_wasm wasm/bindings.cpp)
+    target_link_libraries(chronotape_wasm PRIVATE chronotape::core)
+    target_compile_options(chronotape_wasm PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_options(chronotape_wasm PRIVATE
+        "-lembind"
+        "-sMODULARIZE=1"
+        "-sEXPORT_ES6=1"
+        "-sEXPORT_NAME=createChronoTapeModule"
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sINITIAL_MEMORY=33554432"
+        "-sENVIRONMENT=web,worker,node"
+    )
+    set_target_properties(chronotape_wasm PROPERTIES
+        OUTPUT_NAME "chronotape"
+        SUFFIX ".mjs"
+    )
+endif()
