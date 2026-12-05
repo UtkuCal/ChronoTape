@@ -2,11 +2,31 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace chronotape {
+namespace {
+
+constexpr double kSecondsPerYear = 365.25 * 24.0 * 3600.0;
+constexpr double kProfitFactorCap = 999.99;
+
+[[nodiscard]] double estimatePeriodsPerYear(std::span<const int64_t> timestamps) noexcept {
+    if (timestamps.size() < 2) {
+        return 252.0;
+    }
+    const double total_span =
+        static_cast<double>(timestamps.back() - timestamps.front());
+    const double avg_dt = total_span / static_cast<double>(timestamps.size() - 1);
+    if (avg_dt <= 0.0) {
+        return 252.0;
+    }
+    return kSecondsPerYear / avg_dt;
+}
+
+} // namespace
 
 void runBacktest(const TimeSeries& series, const StrategyConfig& config, StrategyScratch& scratch,
-                 BacktestResult& out) {
+                 BacktestResult& out, bool record_equity_curve) {
     const auto t_start = std::chrono::steady_clock::now();
     auto elapsedMs = [&t_start]() {
         const auto t_end = std::chrono::steady_clock::now();
@@ -34,6 +54,10 @@ void runBacktest(const TimeSeries& series, const StrategyConfig& config, Strateg
 
     generateSignals(series, config, scratch);
 
+    if (record_equity_curve) {
+        out.equity_curve.resize(n);
+    }
+
     const auto opens = series.open();
     const auto highs = series.high();
     const auto lows = series.low();
@@ -55,12 +79,31 @@ void runBacktest(const TimeSeries& series, const StrategyConfig& config, Strateg
     double sl_price = 0.0;
     double tp_price = 0.0;
 
+    // Online portfolio metric accumulators (single O(N) pass, zero extra allocations).
+    double peak_equity = config.initial_capital;
+    double max_drawdown = 0.0;
+    double prev_equity = config.initial_capital;
+    std::size_t return_count = 0;
+    double return_mean = 0.0;
+    double return_m2 = 0.0;
+
+    uint32_t winning_trades = 0;
+    double gross_profit = 0.0;
+    double gross_loss = 0.0;
+
     auto closePosition = [&](uint32_t exit_idx, double raw_exit_price, ExitReason reason) {
         const double exec_exit = raw_exit_price * sell_slip;
         const double gross_proceeds = quantity * exec_exit;
         const double net_proceeds = gross_proceeds * (1.0 - fee_rate);
         const double pnl = net_proceeds - entry_cost;
         const double ret_pct = (entry_cost > 0.0) ? (pnl / entry_cost) * 100.0 : 0.0;
+
+        if (pnl > 0.0) {
+            ++winning_trades;
+            gross_profit += pnl;
+        } else if (pnl < 0.0) {
+            gross_loss += -pnl;
+        }
 
         out.trades.push_back(Trade{
             .entry_index = entry_index,
@@ -119,10 +162,60 @@ void runBacktest(const TimeSeries& series, const StrategyConfig& config, Strateg
         if (i == n - 1 && in_position) {
             closePosition(static_cast<uint32_t>(i), closes[i], ExitReason::EndOfData);
         }
+
+        // 4. Mark-to-market equity, drawdown, and Welford online return stats.
+        const double equity = in_position ? (cash + quantity * closes[i]) : cash;
+        if (record_equity_curve) {
+            out.equity_curve[i] = equity;
+        }
+
+        if (equity > peak_equity) {
+            peak_equity = equity;
+        } else if (peak_equity > 0.0) {
+            const double dd = (peak_equity - equity) / peak_equity;
+            if (dd > max_drawdown) {
+                max_drawdown = dd;
+            }
+        }
+
+        if (i > 0 && prev_equity > 0.0) {
+            const double bar_ret = (equity - prev_equity) / prev_equity;
+            ++return_count;
+            const double delta = bar_ret - return_mean;
+            return_mean += delta / static_cast<double>(return_count);
+            return_m2 += delta * (bar_ret - return_mean);
+        }
+        prev_equity = equity;
     }
 
+    const uint32_t total_trades = static_cast<uint32_t>(out.trades.size());
     out.metrics.final_equity = cash;
-    out.metrics.total_trades = static_cast<uint32_t>(out.trades.size());
+    out.metrics.net_return_pct =
+        ((cash - config.initial_capital) / config.initial_capital) * 100.0;
+    out.metrics.max_drawdown_pct = max_drawdown * 100.0;
+    out.metrics.total_trades = total_trades;
+
+    if (total_trades > 0) {
+        out.metrics.win_rate_pct =
+            (static_cast<double>(winning_trades) / static_cast<double>(total_trades)) * 100.0;
+        if (gross_loss > 0.0) {
+            out.metrics.profit_factor = gross_profit / gross_loss;
+        } else if (gross_profit > 0.0) {
+            out.metrics.profit_factor = kProfitFactorCap;
+        } else {
+            out.metrics.profit_factor = 0.0;
+        }
+    }
+
+    if (return_count >= 2) {
+        const double variance = return_m2 / static_cast<double>(return_count - 1);
+        if (variance > 1e-24) {
+            const double periods_per_year = estimatePeriodsPerYear(series.timestamps());
+            out.metrics.sharpe_ratio =
+                (return_mean / std::sqrt(variance)) * std::sqrt(periods_per_year);
+        }
+    }
+
     out.metrics.compute_time_ms = elapsedMs();
     out.ok = true;
 }
@@ -130,7 +223,7 @@ void runBacktest(const TimeSeries& series, const StrategyConfig& config, Strateg
 BacktestResult runBacktest(const TimeSeries& series, const StrategyConfig& config) {
     StrategyScratch scratch;
     BacktestResult out;
-    runBacktest(series, config, scratch, out);
+    runBacktest(series, config, scratch, out, true);
     return out;
 }
 
