@@ -4,7 +4,7 @@
 
 A high-performance financial strategy backtesting, parameter optimization, and market replay studio powered by a **C++20 / WebAssembly** compute core and a **TypeScript / React** interactive frontend.
 
-> **Status:** Active development — Phase 1 (Data layer & indicators)
+> **Status:** Active development — Phase 2 (Backtest engine, optimizer & CLI)
 
 ## Why ChronoTape?
 
@@ -72,7 +72,7 @@ ChronoTape/
 ## Roadmap
 
 - [x] **Phase 0:** Repository setup, C++20 CMake presets, GoogleTest & GitHub Actions CI
-- [ ] **Phase 1:** SoA `TimeSeries`, zero-copy CSV parser & `O(N)` indicators (`SMA`, `EMA`, `RSI`, `Bollinger`)
+- [x] **Phase 1:** SoA `TimeSeries`, zero-copy CSV parser & `O(N)` indicators (`SMA`, `EMA`, `RSI`, `Bollinger`)
 - [ ] **Phase 2:** Deterministic backtest engine, risk metrics, 2D Grid Search optimizer, CLI & benchmarks
 - [ ] **Phase 3:** Emscripten WebAssembly bindings, Vite/React app & Web Worker integration
 - [ ] **Phase 4:** Interactive candlestick/equity charts, live parameter sliders & drag-and-drop CSV loader
