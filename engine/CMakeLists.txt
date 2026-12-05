@@ -12,6 +12,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CHRONOTAPE_BUILD_TESTS "Build unit tests with GoogleTest" ON)
+option(CHRONOTAPE_BUILD_CLI "Build standalone native CLI runner" ON)
+option(CHRONOTAPE_BUILD_BENCHMARKS "Build native benchmark suite" ON)
 option(CHRONOTAPE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 # ------------------------------------------------------------------------------
@@ -89,4 +91,30 @@ if(CHRONOTAPE_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
 
     gtest_discover_tests(chronotape_tests)
+endif()
+
+# ------------------------------------------------------------------------------
+# Native CLI runner
+# ------------------------------------------------------------------------------
+if(CHRONOTAPE_BUILD_CLI AND NOT EMSCRIPTEN)
+    add_executable(chronotape_cli cli/main.cpp)
+    target_link_libraries(chronotape_cli PRIVATE chronotape::core)
+    if(MSVC)
+        target_compile_options(chronotape_cli PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(chronotape_cli PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
+# ------------------------------------------------------------------------------
+# Native Benchmark Suite
+# ------------------------------------------------------------------------------
+if(CHRONOTAPE_BUILD_BENCHMARKS AND NOT EMSCRIPTEN)
+    add_executable(chronotape_bench benchmarks/bench_backtester.cpp)
+    target_link_libraries(chronotape_bench PRIVATE chronotape::core)
+    if(MSVC)
+        target_compile_options(chronotape_bench PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(chronotape_bench PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
 endif()

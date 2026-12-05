@@ -4,7 +4,7 @@
 
 A high-performance financial strategy backtesting, parameter optimization, and market replay studio powered by a **C++20 / WebAssembly** compute core and a **TypeScript / React** interactive frontend.
 
-> **Status:** Active development — Phase 2 (Backtest engine, optimizer & CLI)
+> **Status:** Active development — Phase 3 (WebAssembly bridge & web app)
 
 ## Why ChronoTape?
 
@@ -69,11 +69,41 @@ ChronoTape/
 └── web/                 # TypeScript + React frontend, Web Worker & JS reference engine
 ```
 
+## Native Benchmarks (C++20, Release `-O3`)
+
+Measured locally with `chronotape_bench` (`GCC 16.2.0`, 5 warmup / 50 measured runs, single-threaded):
+
+| Workload | Median | p95 | p99 | Throughput |
+| :--- | ---: | ---: | ---: | ---: |
+| CSV Parse (`100k` bars) | `14.96 ms` | `20.89 ms` | `22.13 ms` | `6.68 M bars/s` |
+| Indicator: `SMA(50)` (`500k` bars) | `0.42 ms` | `0.62 ms` | `0.78 ms` | `1182.0 M bars/s` |
+| Indicator: `RSI(14)` (`500k` bars) | `1.45 ms` | `2.93 ms` | `3.12 ms` | `344.3 M bars/s` |
+| Indicator: `Bollinger(20)` (`500k` bars) | `1.40 ms` | `2.60 ms` | `2.66 ms` | `357.7 M bars/s` |
+| Backtest: `MA Crossover` (`500k` bars) | `6.11 ms` | `8.02 ms` | `8.51 ms` | `81.8 M bars/s` |
+| Backtest: `RSI Reversion` (`500k` bars) | `5.99 ms` | `8.04 ms` | `10.52 ms` | `83.5 M bars/s` |
+| Backtest: `Bollinger Breakout` (`500k` bars) | `5.43 ms` | `10.58 ms` | `17.41 ms` | `92.0 M bars/s` |
+| 2D Grid Search `20×20` (`100k` bars) | `400.42 ms` | `557.28 ms` | `557.28 ms` | `83.9 M bars/s` |
+
+## Build & Run (Native C++20)
+
+```bash
+cd engine
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+
+# Run a backtest + 2D grid search on the bundled sample dataset
+./build/release/chronotape_cli --csv ../data/samples/btc_usdt_1h.csv --strategy ma --fast 14 --slow 50 --grid
+
+# Run the native benchmark suite
+./build/release/chronotape_bench
+```
+
 ## Roadmap
 
 - [x] **Phase 0:** Repository setup, C++20 CMake presets, GoogleTest & GitHub Actions CI
 - [x] **Phase 1:** SoA `TimeSeries`, zero-copy CSV parser & `O(N)` indicators (`SMA`, `EMA`, `RSI`, `Bollinger`)
-- [ ] **Phase 2:** Deterministic backtest engine, risk metrics, 2D Grid Search optimizer, CLI & benchmarks
+- [x] **Phase 2:** Deterministic backtest engine, risk metrics, 2D Grid Search optimizer, CLI & benchmarks
 - [ ] **Phase 3:** Emscripten WebAssembly bindings, Vite/React app & Web Worker integration
 - [ ] **Phase 4:** Interactive candlestick/equity charts, live parameter sliders & drag-and-drop CSV loader
 - [ ] **Phase 5:** Interactive 2D heatmap, pure JS reference engine, parity tests & live speed toggle
