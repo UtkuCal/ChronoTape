@@ -1,9 +1,15 @@
 import type { LogicalRange } from 'lightweight-charts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import {
+  CsvDropzone,
+  SAMPLE_DATASETS,
+  type SampleDatasetOption,
+} from './components/CsvDropzone';
 import { EquityChart, type EquityChartHandle } from './components/EquityChart';
 import { MetricsBar } from './components/MetricsBar';
 import { PriceChart, type PriceChartHandle } from './components/PriceChart';
+import { StrategyControls } from './components/StrategyControls';
 import { TradeTable } from './components/TradeTable';
 import { WasmEngineClient } from './engines/wasmClient';
 import {
@@ -14,6 +20,8 @@ import {
   type StrategyConfig,
   type Trade,
 } from './types/engine';
+
+const MAX_DROP_BYTES = 150 * 1024 * 1024;
 
 function strategySummary(cfg: StrategyConfig): string {
   switch (cfg.type) {
@@ -26,22 +34,145 @@ function strategySummary(cfg: StrategyConfig): string {
   }
 }
 
+function formatFileLabel(fileName: string): string {
+  const clean = fileName.replace(/\.csv$/i, '').toUpperCase();
+  return clean.length > 20 ? `${clean.slice(0, 19)}…` : clean;
+}
+
 export default function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [error, setError] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [engineVersion, setEngineVersion] = useState<string>('');
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeDatasetId, setActiveDatasetId] = useState<string>(SAMPLE_DATASETS[0].id);
+  const [datasetLabel, setDatasetLabel] = useState<string>(SAMPLE_DATASETS[0].label);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
+  const [windowDragActive, setWindowDragActive] = useState(false);
+
   const [meta, setMeta] = useState<DatasetMeta | null>(null);
   const [ohlcv, setOhlcv] = useState<OhlcvColumns | null>(null);
-  const [strategyConfig] = useState<StrategyConfig>(DEFAULT_STRATEGY_CONFIG);
+  const [strategyConfig, setStrategyConfig] = useState<StrategyConfig>(DEFAULT_STRATEGY_CONFIG);
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [selectedTradeIdx, setSelectedTradeIdx] = useState<number | null>(null);
+
+  const clientRef = useRef<WasmEngineClient | null>(null);
+  const strategyConfigRef = useRef<StrategyConfig>(strategyConfig);
+  strategyConfigRef.current = strategyConfig;
+
+  // Latest-wins coalescing + sequence guard prevents worker backlog & stale UI updates while dragging sliders.
+  const backtestSeqRef = useRef(0);
+  const backtestInFlightRef = useRef(false);
+  const queuedConfigRef = useRef<StrategyConfig | null>(null);
+  const loadSeqRef = useRef(0);
+  const dragDepthRef = useRef(0);
 
   const priceChartRef = useRef<PriceChartHandle | null>(null);
   const equityChartRef = useRef<EquityChartHandle | null>(null);
 
+  const runCoalescedBacktest = useCallback(async (config: StrategyConfig) => {
+    const client = clientRef.current;
+    if (!client) return;
+
+    if (backtestInFlightRef.current) {
+      queuedConfigRef.current = config;
+      return;
+    }
+
+    backtestInFlightRef.current = true;
+    let nextConfig: StrategyConfig | null = config;
+
+    try {
+      while (nextConfig !== null) {
+        const currentConfig: StrategyConfig = nextConfig;
+        queuedConfigRef.current = null;
+        const seq = ++backtestSeqRef.current;
+
+        try {
+          const bt = await client.runBacktest(currentConfig);
+          if (seq === backtestSeqRef.current) {
+            setResult(bt);
+            setBacktestError(null);
+          }
+        } catch (err) {
+          if (seq === backtestSeqRef.current) {
+            setBacktestError(err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        nextConfig = queuedConfigRef.current;
+      }
+    } finally {
+      backtestInFlightRef.current = false;
+    }
+  }, []);
+
+  const loadCsvIntoEngine = useCallback(
+    async (id: string, label: string, csvText: string) => {
+      const client = clientRef.current;
+      if (!client) return;
+
+      const seq = ++loadSeqRef.current;
+      setIsLoadingData(true);
+      setCsvError(null);
+
+      try {
+        const loaded = await client.loadCsv(csvText);
+        if (seq !== loadSeqRef.current) return;
+
+        setActiveDatasetId(id);
+        setDatasetLabel(label);
+        setMeta(loaded.meta);
+        setOhlcv(loaded.ohlcv);
+        setSelectedTradeIdx(null);
+
+        await runCoalescedBacktest(strategyConfigRef.current);
+      } catch (err) {
+        if (seq === loadSeqRef.current) {
+          setCsvError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoadingData(false);
+        }
+      }
+    },
+    [runCoalescedBacktest]
+  );
+
+  const handleSelectSample = useCallback(
+    async (sample: SampleDatasetOption) => {
+      setIsLoadingData(true);
+      setCsvError(null);
+      try {
+        const resp = await fetch(sample.url);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch ${sample.label} (${resp.status})`);
+        }
+        const csvText = await resp.text();
+        await loadCsvIntoEngine(sample.id, sample.label, csvText);
+      } catch (err) {
+        setCsvError(err instanceof Error ? err.message : String(err));
+        setIsLoadingData(false);
+      }
+    },
+    [loadCsvIntoEngine]
+  );
+
+  const handleLoadCustomCsv = useCallback(
+    (fileName: string, csvText: string) => {
+      void loadCsvIntoEngine('custom', formatFileLabel(fileName), csvText);
+    },
+    [loadCsvIntoEngine]
+  );
+
+  // Bootstrap persistent WASM Worker and initial bundled dataset once.
   useEffect(() => {
     let cancelled = false;
     const client = new WasmEngineClient();
+    clientRef.current = client;
 
     async function bootstrap() {
       try {
@@ -49,11 +180,14 @@ export default function App() {
         if (cancelled) return;
         setEngineVersion(version);
 
-        const resp = await fetch('./samples/btc_usdt_1h.csv');
+        const initial = SAMPLE_DATASETS[0];
+        const resp = await fetch(initial.url);
         if (!resp.ok) {
           throw new Error(`Failed to fetch sample dataset (${resp.status})`);
         }
         const csvText = await resp.text();
+        if (cancelled) return;
+
         const loaded = await client.loadCsv(csvText);
         if (cancelled) return;
         setMeta(loaded.meta);
@@ -65,7 +199,7 @@ export default function App() {
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setBootError(err instanceof Error ? err.message : String(err));
           setStatus('error');
         }
       }
@@ -74,9 +208,86 @@ export default function App() {
     void bootstrap();
     return () => {
       cancelled = true;
+      clientRef.current = null;
       client.dispose();
     };
   }, []);
+
+  // Global window drag-and-drop CSV handler.
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setWindowDragActive(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setWindowDragActive(false);
+      }
+    };
+
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setWindowDragActive(false);
+
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      if (file.size === 0) {
+        setCsvError('Dropped CSV file is empty.');
+        return;
+      }
+      if (file.size > MAX_DROP_BYTES) {
+        setCsvError(
+          `CSV exceeds 150 MB browser safety limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`
+        );
+        return;
+      }
+      void file
+        .text()
+        .then((text) => handleLoadCustomCsv(file.name, text))
+        .catch((err: unknown) =>
+          setCsvError(err instanceof Error ? err.message : 'Failed to read dropped file.')
+        );
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleLoadCustomCsv]);
+
+  const handleStrategyConfigChange = useCallback(
+    (next: StrategyConfig) => {
+      setStrategyConfig(next);
+      setSelectedTradeIdx(null);
+      if (status === 'ready') {
+        void runCoalescedBacktest(next);
+      }
+    },
+    [status, runCoalescedBacktest]
+  );
 
   const handlePriceRangeChange = useCallback((range: LogicalRange | null) => {
     if (range) {
@@ -105,7 +316,21 @@ export default function App() {
   const trades = result?.trades ?? [];
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090a0d] text-[#e5e7eb]">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090a0d] text-[#e5e7eb]">
+      {/* Global Drag-and-Drop Overlay */}
+      {windowDragActive && status === 'ready' && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#090a0d]/85 backdrop-blur-[1px]">
+          <div className="border border-amber-500 bg-[#101217] px-8 py-6 text-center font-mono">
+            <div className="text-sm font-semibold tracking-[0.16em] text-amber-400">
+              DROP OHLCV CSV FILE
+            </div>
+            <div className="mt-1 text-xs text-[#8b93a6]">
+              Zero-copy C++20 WASM parser · timestamp,open,high,low,close,volume
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Terminal Status Strip */}
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-[#1e222b] bg-[#101217] px-3">
         <div className="flex items-center gap-3">
@@ -120,8 +345,23 @@ export default function App() {
 
           <span className="h-4 w-px bg-[#1e222b]" />
 
+          {status === 'ready' && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              className={`border px-2 py-0.5 font-mono text-[10px] tracking-wider transition-colors ${
+                sidebarOpen
+                  ? 'border-amber-500/50 bg-amber-500/12 text-amber-300'
+                  : 'border-[#1e222b] bg-[#090a0d] text-[#8b93a6] hover:border-[#2c3240] hover:text-[#e5e7eb]'
+              }`}
+              title="Toggle strategy controls panel"
+            >
+              {sidebarOpen ? '◀ CTRL' : '▶ CTRL'}
+            </button>
+          )}
+
           <div className="flex items-center gap-2 font-mono text-[11px] text-[#8b93a6]">
-            <span className="text-[#e5e7eb]">BTC/USDT 1H</span>
+            <span className="text-[#e5e7eb]">{datasetLabel}</span>
             {meta && (
               <>
                 <span className="text-[#555d70]">·</span>
@@ -134,9 +374,9 @@ export default function App() {
             )}
           </div>
 
-          <span className="hidden h-4 w-px bg-[#1e222b] sm:inline-block" />
+          <span className="hidden h-4 w-px bg-[#1e222b] md:inline-block" />
 
-          <span className="hidden border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 sm:inline-block">
+          <span className="hidden border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 md:inline-block">
             {strategySummary(strategyConfig)}
           </span>
         </div>
@@ -172,57 +412,78 @@ export default function App() {
         />
       )}
 
-      {/* Main Workspace */}
-      <main className="flex min-h-0 flex-1 flex-col">
-        {status === 'error' && (
-          <div className="border-b border-rose-500/40 bg-rose-950/30 px-4 py-3 font-mono text-xs text-rose-200">
-            [ENGINE ERROR] {error}
-          </div>
+      {/* Main Terminal Body: Collapsible Left Rail + Chart & Ledger Workspace */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {status === 'ready' && sidebarOpen && (
+          <aside className="flex w-[264px] shrink-0 flex-col border-r border-[#1e222b] bg-[#101217]">
+            <CsvDropzone
+              activeDatasetId={activeDatasetId}
+              activeDatasetLabel={datasetLabel}
+              isLoading={isLoadingData}
+              error={csvError}
+              onSelectSample={(sample) => void handleSelectSample(sample)}
+              onLoadCsvFile={handleLoadCustomCsv}
+              onReportError={setCsvError}
+            />
+            <StrategyControls
+              config={strategyConfig}
+              disabled={isLoadingData}
+              onChange={handleStrategyConfigChange}
+            />
+          </aside>
         )}
 
-        {status === 'loading' ? (
-          <div className="flex flex-1 items-center justify-center font-mono text-xs tracking-wider text-[#8b93a6]">
-            INITIALIZING C++20 WEBASSEMBLY WORKER &amp; LOADING OHLCV SERIES...
-          </div>
-        ) : (
-          <>
-            {/* Primary Candlestick Chart Pane */}
-            <section className="min-h-0 flex-[3] border-b border-[#1e222b]">
-              <PriceChart
-                ref={priceChartRef}
-                ohlcv={ohlcv}
-                strategyConfig={strategyConfig}
-                overlays={result?.overlays ?? null}
-                trades={trades}
-                datasetLabel="BTC/USDT · 1H"
-                onVisibleLogicalRangeChange={handlePriceRangeChange}
-              />
-            </section>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {(bootError || backtestError) && (
+            <div className="border-b border-rose-500/40 bg-rose-950/30 px-4 py-2 font-mono text-xs text-rose-200">
+              [ENGINE ERROR] {bootError ?? backtestError}
+            </div>
+          )}
 
-            {/* Bottom Split: Equity & Drawdown (7 cols) + Trade Ledger (5 cols) */}
-            <section className="grid min-h-0 flex-[2] grid-cols-1 divide-y divide-[#1e222b] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-              <div className="min-h-0 lg:col-span-7">
-                <EquityChart
-                  ref={equityChartRef}
-                  timestamps={ohlcv?.timestamps ?? null}
-                  equityCurve={result?.equityCurve ?? null}
-                  initialCapital={strategyConfig.initialCapital}
-                  onVisibleLogicalRangeChange={handleEquityRangeChange}
-                />
-              </div>
-              <div className="min-h-0 lg:col-span-5">
-                <TradeTable
+          {status === 'loading' ? (
+            <div className="flex flex-1 items-center justify-center font-mono text-xs tracking-wider text-[#8b93a6]">
+              INITIALIZING C++20 WEBASSEMBLY WORKER &amp; LOADING OHLCV SERIES...
+            </div>
+          ) : (
+            <>
+              {/* Primary Candlestick Chart Pane */}
+              <section className="min-h-0 flex-[3] border-b border-[#1e222b]">
+                <PriceChart
+                  ref={priceChartRef}
+                  ohlcv={ohlcv}
+                  strategyConfig={strategyConfig}
+                  overlays={result?.overlays ?? null}
                   trades={trades}
-                  timestamps={ohlcv?.timestamps ?? null}
-                  selectedIndex={selectedTradeIdx}
-                  onSelectTrade={handleSelectTrade}
-                  onResetSelection={handleResetSelection}
+                  datasetLabel={datasetLabel}
+                  onVisibleLogicalRangeChange={handlePriceRangeChange}
                 />
-              </div>
-            </section>
-          </>
-        )}
-      </main>
+              </section>
+
+              {/* Bottom Split: Equity & Drawdown (7 cols) + Trade Ledger (5 cols) */}
+              <section className="grid min-h-0 flex-[2] grid-cols-1 divide-y divide-[#1e222b] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+                <div className="min-h-0 lg:col-span-7">
+                  <EquityChart
+                    ref={equityChartRef}
+                    timestamps={ohlcv?.timestamps ?? null}
+                    equityCurve={result?.equityCurve ?? null}
+                    initialCapital={strategyConfig.initialCapital}
+                    onVisibleLogicalRangeChange={handleEquityRangeChange}
+                  />
+                </div>
+                <div className="min-h-0 lg:col-span-5">
+                  <TradeTable
+                    trades={trades}
+                    timestamps={ohlcv?.timestamps ?? null}
+                    selectedIndex={selectedTradeIdx}
+                    onSelectTrade={handleSelectTrade}
+                    onResetSelection={handleResetSelection}
+                  />
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
