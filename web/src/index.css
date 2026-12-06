@@ -2,4 +2,68 @@
 
 :root {
   color-scheme: dark;
+  --ct-void: #090a0d;
+  --ct-panel: #101217;
+  --ct-elevated: #151820;
+  --ct-border: #1e222b;
+  --ct-border-strong: #2c3240;
+  --ct-text: #e5e7eb;
+  --ct-text-dim: #8b93a6;
+  --ct-text-muted: #555d70;
+  --ct-amber: #f59e0b;
+  --ct-bull: #10b981;
+  --ct-bear: #ef4444;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--ct-void);
+    color: var(--ct-text);
+    font-family:
+      'Inter',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      Roboto,
+      sans-serif;
+  }
+
+  .font-mono {
+    font-family:
+      'JetBrains Mono',
+      'Cascadia Mono',
+      'SFMono-Regular',
+      Consolas,
+      'Liberation Mono',
+      monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp terminal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--ct-void);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #242936;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #363e52;
 }
