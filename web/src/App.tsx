@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import type { LogicalRange } from 'lightweight-charts';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { EquityChart, type EquityChartHandle } from './components/EquityChart';
+import { MetricsBar } from './components/MetricsBar';
 import { PriceChart, type PriceChartHandle } from './components/PriceChart';
+import { TradeTable } from './components/TradeTable';
 import { WasmEngineClient } from './engines/wasmClient';
 import {
   DEFAULT_STRATEGY_CONFIG,
-  exitReasonLabel,
   type BacktestResponse,
   type DatasetMeta,
   type OhlcvColumns,
   type StrategyConfig,
+  type Trade,
 } from './types/engine';
 
 function strategySummary(cfg: StrategyConfig): string {
@@ -22,15 +26,6 @@ function strategySummary(cfg: StrategyConfig): string {
   }
 }
 
-function formatShortUtc(unixSeconds: number): string {
-  const d = new Date(unixSeconds * 1000);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const min = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${mm}-${dd} ${hh}:${min}`;
-}
-
 export default function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +36,8 @@ export default function App() {
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [selectedTradeIdx, setSelectedTradeIdx] = useState<number | null>(null);
 
-  const chartRef = useRef<PriceChartHandle | null>(null);
+  const priceChartRef = useRef<PriceChartHandle | null>(null);
+  const equityChartRef = useRef<EquityChartHandle | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +78,30 @@ export default function App() {
     };
   }, []);
 
-  const metrics = result?.metrics;
+  const handlePriceRangeChange = useCallback((range: LogicalRange | null) => {
+    if (range) {
+      equityChartRef.current?.setVisibleLogicalRange(range);
+    }
+  }, []);
+
+  const handleEquityRangeChange = useCallback((range: LogicalRange | null) => {
+    if (range) {
+      priceChartRef.current?.setVisibleLogicalRange(range);
+    }
+  }, []);
+
+  const handleSelectTrade = useCallback((tradeIndex: number, trade: Trade) => {
+    setSelectedTradeIdx(tradeIndex);
+    priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
+  }, []);
+
+  const handleResetSelection = useCallback(() => {
+    setSelectedTradeIdx(null);
+    priceChartRef.current?.fitContent();
+    equityChartRef.current?.fitContent();
+  }, []);
+
+  const metrics = result?.metrics ?? null;
   const trades = result?.trades ?? [];
 
   return (
@@ -107,8 +126,10 @@ export default function App() {
               <>
                 <span className="text-[#555d70]">·</span>
                 <span>{meta.barCount.toLocaleString('en-US')} bars</span>
-                <span className="text-[#555d70]">·</span>
-                <span>{(meta.memoryBytes / 1024).toFixed(1)} KB SoA</span>
+                <span className="hidden text-[#555d70] sm:inline">·</span>
+                <span className="hidden sm:inline">
+                  {(meta.memoryBytes / 1024).toFixed(1)} KB SoA
+                </span>
               </>
             )}
           </div>
@@ -120,33 +141,8 @@ export default function App() {
           </span>
         </div>
 
-        {/* Right Engine Telemetry */}
-        <div className="flex items-center gap-3 font-mono text-[11px]">
-          {metrics && (
-            <div className="hidden items-center gap-3 md:flex">
-              <span className="text-[#8b93a6]">
-                NET{' '}
-                <span
-                  className={
-                    metrics.netReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }
-                >
-                  {metrics.netReturnPct >= 0 ? '+' : ''}
-                  {metrics.netReturnPct.toFixed(2)}%
-                </span>
-              </span>
-              <span className="text-[#8b93a6]">
-                MDD <span className="text-rose-400">-{metrics.maxDrawdownPct.toFixed(2)}%</span>
-              </span>
-              <span className="text-[#8b93a6]">
-                WASM{' '}
-                <span className="text-amber-400">{metrics.computeTimeMs.toFixed(3)} ms</span>
-              </span>
-            </div>
-          )}
-
-          <span className="h-4 w-px bg-[#1e222b]" />
-
+        {/* Right Engine Status */}
+        <div className="flex items-center gap-2 font-mono text-[11px]">
           <span
             className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] tracking-wider ${
               status === 'ready'
@@ -166,6 +162,16 @@ export default function App() {
         </div>
       </header>
 
+      {/* KPI Telemetry Ribbon */}
+      {status === 'ready' && (
+        <MetricsBar
+          metrics={metrics}
+          initialCapital={strategyConfig.initialCapital}
+          trades={trades}
+          meta={meta}
+        />
+      )}
+
       {/* Main Workspace */}
       <main className="flex min-h-0 flex-1 flex-col">
         {status === 'error' && (
@@ -181,106 +187,37 @@ export default function App() {
         ) : (
           <>
             {/* Primary Candlestick Chart Pane */}
-            <section className="min-h-0 flex-1 border-b border-[#1e222b]">
+            <section className="min-h-0 flex-[3] border-b border-[#1e222b]">
               <PriceChart
-                ref={chartRef}
+                ref={priceChartRef}
                 ohlcv={ohlcv}
                 strategyConfig={strategyConfig}
                 overlays={result?.overlays ?? null}
                 trades={trades}
                 datasetLabel="BTC/USDT · 1H"
+                onVisibleLogicalRangeChange={handlePriceRangeChange}
               />
             </section>
 
-            {/* Bottom Executed Trades Ledger (Click row to focus trade on chart) */}
-            <section className="flex h-44 shrink-0 flex-col bg-[#101217]">
-              <div className="flex items-center justify-between border-b border-[#1e222b] px-3 py-1 font-mono text-[10px] tracking-wider text-[#8b93a6]">
-                <div className="flex items-center gap-3">
-                  <span className="font-semibold text-[#e5e7eb]">TRADE LEDGER</span>
-                  <span>{trades.length} EXECUTED</span>
-                  {metrics && (
-                    <>
-                      <span className="text-[#555d70]">|</span>
-                      <span>WIN {metrics.winRatePct.toFixed(1)}%</span>
-                      <span>PF {metrics.profitFactor.toFixed(2)}</span>
-                      <span>SHARPE {metrics.sharpeRatio.toFixed(2)}</span>
-                    </>
-                  )}
-                </div>
-                <span className="text-[#555d70]">CLICK ROW TO FOCUS ON CHART</span>
+            {/* Bottom Split: Equity & Drawdown (7 cols) + Trade Ledger (5 cols) */}
+            <section className="grid min-h-0 flex-[2] grid-cols-1 divide-y divide-[#1e222b] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+              <div className="min-h-0 lg:col-span-7">
+                <EquityChart
+                  ref={equityChartRef}
+                  timestamps={ohlcv?.timestamps ?? null}
+                  equityCurve={result?.equityCurve ?? null}
+                  initialCapital={strategyConfig.initialCapital}
+                  onVisibleLogicalRangeChange={handleEquityRangeChange}
+                />
               </div>
-
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="w-full border-collapse text-left font-mono text-[11px]">
-                  <thead className="sticky top-0 z-10 border-b border-[#1e222b] bg-[#151820] text-[10px] uppercase tracking-wider text-[#8b93a6]">
-                    <tr>
-                      <th className="px-3 py-1.5 font-medium">#</th>
-                      <th className="px-3 py-1.5 font-medium">Entry Time</th>
-                      <th className="px-3 py-1.5 font-medium">Exit Time</th>
-                      <th className="px-3 py-1.5 text-right font-medium">Entry</th>
-                      <th className="px-3 py-1.5 text-right font-medium">Exit</th>
-                      <th className="px-3 py-1.5 text-right font-medium">PnL</th>
-                      <th className="px-3 py-1.5 text-right font-medium">Return</th>
-                      <th className="px-3 py-1.5 font-medium">Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1a1e27]">
-                    {trades.map((tr, idx) => {
-                      const isSelected = selectedTradeIdx === idx;
-                      const entryTs = ohlcv?.timestamps[tr.entryIndex];
-                      const exitTs = ohlcv?.timestamps[tr.exitIndex];
-                      return (
-                        <tr
-                          key={`${tr.entryIndex}-${tr.exitIndex}-${idx}`}
-                          onClick={() => {
-                            setSelectedTradeIdx(idx);
-                            chartRef.current?.focusTrade(tr.entryIndex, tr.exitIndex);
-                          }}
-                          className={`cursor-pointer transition-colors ${
-                            isSelected
-                              ? 'bg-amber-500/12 text-[#e5e7eb]'
-                              : 'hover:bg-[#151820]'
-                          }`}
-                        >
-                          <td className="px-3 py-1 text-[#555d70]">{idx + 1}</td>
-                          <td className="px-3 py-1 text-[#8b93a6]">
-                            {entryTs !== undefined ? formatShortUtc(entryTs) : `#${tr.entryIndex}`}
-                          </td>
-                          <td className="px-3 py-1 text-[#8b93a6]">
-                            {exitTs !== undefined ? formatShortUtc(exitTs) : `#${tr.exitIndex}`}
-                          </td>
-                          <td className="px-3 py-1 text-right">${tr.entryPrice.toFixed(2)}</td>
-                          <td className="px-3 py-1 text-right">${tr.exitPrice.toFixed(2)}</td>
-                          <td
-                            className={`px-3 py-1 text-right ${
-                              tr.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
-                          >
-                            {tr.pnl >= 0 ? '+' : ''}${tr.pnl.toFixed(2)}
-                          </td>
-                          <td
-                            className={`px-3 py-1 text-right ${
-                              tr.returnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
-                          >
-                            {tr.returnPct >= 0 ? '+' : ''}
-                            {tr.returnPct.toFixed(2)}%
-                          </td>
-                          <td className="px-3 py-1 text-[#8b93a6]">
-                            {exitReasonLabel(tr.exitReason)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {trades.length === 0 && (
-                      <tr>
-                        <td colSpan={8} className="px-3 py-6 text-center text-[#555d70]">
-                          No trades executed for the current strategy configuration.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+              <div className="min-h-0 lg:col-span-5">
+                <TradeTable
+                  trades={trades}
+                  timestamps={ohlcv?.timestamps ?? null}
+                  selectedIndex={selectedTradeIdx}
+                  onSelectTrade={handleSelectTrade}
+                  onResetSelection={handleResetSelection}
+                />
               </div>
             </section>
           </>

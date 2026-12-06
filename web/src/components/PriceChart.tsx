@@ -13,6 +13,7 @@ import {
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineData,
+  type LogicalRange,
   type MouseEventParams,
   type SeriesMarker,
   type Time,
@@ -39,6 +40,7 @@ import type {
 export interface PriceChartHandle {
   focusBar: (barIndex: number, spanBars?: number) => void;
   focusTrade: (entryIndex: number, exitIndex: number) => void;
+  setVisibleLogicalRange: (range: LogicalRange) => void;
   fitContent: () => void;
 }
 
@@ -48,6 +50,7 @@ export interface PriceChartProps {
   overlays: IndicatorOverlays | null;
   trades: Trade[];
   datasetLabel?: string;
+  onVisibleLogicalRangeChange?: (range: LogicalRange | null) => void;
 }
 
 interface CrosshairReadout {
@@ -121,7 +124,7 @@ function buildLineSeriesData(
 }
 
 export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function PriceChart(
-  { ohlcv, strategyConfig, overlays, trades, datasetLabel = 'OHLCV' },
+  { ohlcv, strategyConfig, overlays, trades, datasetLabel = 'OHLCV', onVisibleLogicalRangeChange },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +138,9 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
 
   const ohlcvRef = useRef<OhlcvColumns | null>(ohlcv);
   const timeToIndexRef = useRef<Map<number, number>>(new Map());
+  const isExternalSyncRef = useRef(false);
+  const onRangeChangeRef = useRef(onVisibleLogicalRangeChange);
+  onRangeChangeRef.current = onVisibleLogicalRangeChange;
 
   const [showIndicators, setShowIndicators] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
@@ -195,6 +201,16 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
           from: Math.max(0, lo - pad),
           to: Math.min(maxIdx, hi + pad),
         });
+      },
+      setVisibleLogicalRange(range: LogicalRange) {
+        const chart = chartRef.current;
+        if (!chart) return;
+        isExternalSyncRef.current = true;
+        try {
+          chart.timeScale().setVisibleLogicalRange(range);
+        } finally {
+          isExternalSyncRef.current = false;
+        }
       },
       fitContent,
     }),
@@ -326,7 +342,13 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       setHoveredBar(null);
     };
 
+    const onRangeChange = (range: LogicalRange | null) => {
+      if (isExternalSyncRef.current) return;
+      onRangeChangeRef.current?.(range);
+    };
+
     chart.subscribeCrosshairMove(onCrosshairMove);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
@@ -351,6 +373,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
 
     return () => {
       chart.unsubscribeCrosshairMove(onCrosshairMove);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
       resizeObserver.disconnect();
       markersPlugin.detach();
       chart.remove();
