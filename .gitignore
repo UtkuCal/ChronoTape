@@ -47,7 +47,6 @@ data/raw/
 # IDE & Editors
 .vscode/*
 !.vscode/extensions.json
-!.vscode/settings.json
 .idea/
 .vs/
 *.swp
