@@ -2,6 +2,7 @@
 
 import type {
   BacktestResponse,
+  EngineMode,
   GridParam,
   GridSearchRequest,
   GridSearchResponse,
@@ -12,6 +13,7 @@ import type {
   StrategyType,
   Trade,
 } from '../types/engine';
+import { JsReferenceEngine } from './jsEngine';
 
 interface WasmEnum {
   value: number;
@@ -105,12 +107,13 @@ interface WasmModule {
 
 type WorkerCommand =
   | { id: number; type: 'INIT'; baseUrl: string }
-  | { id: number; type: 'LOAD_CSV'; csvText: string }
-  | { id: number; type: 'RUN_BACKTEST'; config: StrategyConfig }
-  | { id: number; type: 'RUN_GRID_SEARCH'; request: GridSearchRequest };
+  | { id: number; type: 'LOAD_CSV'; csvText: string; engineMode: EngineMode }
+  | { id: number; type: 'RUN_BACKTEST'; config: StrategyConfig; engineMode: EngineMode }
+  | { id: number; type: 'RUN_GRID_SEARCH'; request: GridSearchRequest; engineMode: EngineMode };
 
 let wasmModule: WasmModule | null = null;
-let engine: WasmEngineInstance | null = null;
+let wasmEngine: WasmEngineInstance | null = null;
+const jsEngine = new JsReferenceEngine();
 
 function toWasmStrategyType(mod: WasmModule, type: StrategyType): WasmEnum {
   switch (type) {
@@ -165,11 +168,11 @@ function fromWasmConfig(mod: WasmModule, cfg: WasmStrategyConfig): StrategyConfi
   };
 }
 
-function requireEngine(): { mod: WasmModule; eng: WasmEngineInstance } {
-  if (!wasmModule || !engine) {
+function requireWasm(): { mod: WasmModule; eng: WasmEngineInstance } {
+  if (!wasmModule || !wasmEngine) {
     throw new Error('WASM engine is not initialized');
   }
-  return { mod: wasmModule, eng: engine };
+  return { mod: wasmModule, eng: wasmEngine };
 }
 
 self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
@@ -186,32 +189,74 @@ self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
       wasmModule = await createModule({
         locateFile: (file: string) => (file.endsWith('.wasm') ? wasmBinUrl : file),
       });
-      engine = new wasmModule.ChronoTapeEngine();
+      wasmEngine = new wasmModule.ChronoTapeEngine();
 
       self.postMessage({
         id: msg.id,
         ok: true,
-        payload: { version: engine.getVersion() },
+        payload: { version: wasmEngine.getVersion() },
       });
       return;
     }
 
-    const { mod, eng } = requireEngine();
+    const { mod, eng } = requireWasm();
 
     if (msg.type === 'LOAD_CSV') {
+      if (msg.engineMode === 'js') {
+        // Measure Pure JS CSV parser directly, and sync WASM silently so toggling is instant.
+        const jsLoaded = jsEngine.loadCsv(msg.csvText);
+        const wasmRes = eng.loadCsv(msg.csvText);
+        if (!wasmRes.ok) {
+          const prefix = wasmRes.errorLine > 0 ? `Line ${wasmRes.errorLine}: ` : '';
+          throw new Error(`${prefix}${wasmRes.errorMessage}`);
+        }
+
+        // Copy arrays before transferring so JsReferenceEngine keeps its buffers intact.
+        const timestamps = jsLoaded.ohlcv.timestamps.slice();
+        const open = jsLoaded.ohlcv.open.slice();
+        const high = jsLoaded.ohlcv.high.slice();
+        const low = jsLoaded.ohlcv.low.slice();
+        const close = jsLoaded.ohlcv.close.slice();
+        const volume = jsLoaded.ohlcv.volume.slice();
+
+        const payload: LoadDatasetResponse = {
+          meta: jsLoaded.meta,
+          ohlcv: { timestamps, open, high, low, close, volume },
+        };
+
+        self.postMessage({ id: msg.id, ok: true, payload }, [
+          timestamps.buffer,
+          open.buffer,
+          high.buffer,
+          low.buffer,
+          close.buffer,
+          volume.buffer,
+        ]);
+        return;
+      }
+
       const res = eng.loadCsv(msg.csvText);
       if (!res.ok) {
         const prefix = res.errorLine > 0 ? `Line ${res.errorLine}: ` : '';
         throw new Error(`${prefix}${res.errorMessage}`);
       }
 
-      // Copy out of WASM linear memory before transferring ArrayBuffers to main thread.
+      // Copy out of WASM linear memory; populate Pure JS engine from a private SoA copy.
       const timestamps = eng.getTimestampsView().slice();
       const open = eng.getOpenView().slice();
       const high = eng.getHighView().slice();
       const low = eng.getLowView().slice();
       const close = eng.getCloseView().slice();
       const volume = eng.getVolumeView().slice();
+
+      jsEngine.setOhlcv({
+        timestamps: timestamps.slice(),
+        open: open.slice(),
+        high: high.slice(),
+        low: low.slice(),
+        close: close.slice(),
+        volume: volume.slice(),
+      });
 
       const payload: LoadDatasetResponse = {
         meta: {
@@ -236,6 +281,19 @@ self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
     }
 
     if (msg.type === 'RUN_BACKTEST') {
+      if (msg.engineMode === 'js') {
+        const payload = jsEngine.runBacktest(msg.config);
+        self.postMessage({ id: msg.id, ok: true, payload }, [
+          payload.equityCurve.buffer,
+          payload.overlays.indicatorA.buffer,
+          payload.overlays.indicatorB.buffer,
+          payload.overlays.bollingerUpper.buffer,
+          payload.overlays.bollingerMiddle.buffer,
+          payload.overlays.bollingerLower.buffer,
+        ]);
+        return;
+      }
+
       const res = eng.runBacktest(toWasmConfig(mod, msg.config));
       if (!res.ok) {
         throw new Error(res.errorMessage);
@@ -273,6 +331,12 @@ self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
     }
 
     if (msg.type === 'RUN_GRID_SEARCH') {
+      if (msg.engineMode === 'js') {
+        const payload = jsEngine.runGridSearch(msg.request);
+        self.postMessage({ id: msg.id, ok: true, payload }, [payload.scores.buffer]);
+        return;
+      }
+
       const req = msg.request;
       const res = eng.runGridSearch(
         toWasmConfig(mod, req.baseConfig),

@@ -30,6 +30,7 @@ export interface CsvDropzoneProps {
   isLoading: boolean;
   error: string | null;
   onSelectSample: (sample: SampleDatasetOption) => void;
+  onGenerateBenchmark: () => void;
   onLoadCsvFile: (fileName: string, csvText: string) => void;
   onReportError: (message: string) => void;
 }
@@ -40,6 +41,7 @@ export function CsvDropzone({
   isLoading,
   error,
   onSelectSample,
+  onGenerateBenchmark,
   onLoadCsvFile,
   onReportError,
 }: CsvDropzoneProps) {
@@ -126,6 +128,22 @@ export function CsvDropzone({
           );
         })}
       </div>
+
+      {/* One-Click 100K Stress Benchmark Dataset */}
+      <button
+        type="button"
+        disabled={isLoading}
+        onClick={onGenerateBenchmark}
+        className={`mb-2 flex w-full items-center justify-between border px-2 py-1 font-mono transition-colors disabled:opacity-50 ${
+          activeDatasetId === 'bench_100k'
+            ? 'border-amber-500/70 bg-amber-500/15 text-amber-300'
+            : 'border-[#1e222b] bg-[#090a0d] text-[#8b93a6] hover:border-amber-500/40 hover:text-[#e5e7eb]'
+        }`}
+        title="Generate a deterministic 100,000-bar 1m dataset to benchmark C++ WASM vs Pure JS live"
+      >
+        <span className="text-[10px] font-semibold tracking-wider">100K BENCH</span>
+        <span className="text-[9px] text-[#737c91]">WASM vs JS stress</span>
+      </button>
 
       {/* Drag-and-Drop / File Picker Area */}
       <div

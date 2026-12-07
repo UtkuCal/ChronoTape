@@ -1,5 +1,6 @@
 import type {
   BacktestResponse,
+  EngineMode,
   GridSearchRequest,
   GridSearchResponse,
   LoadDatasetResponse,
@@ -36,12 +37,12 @@ export class WasmEngineClient {
       if (ok) {
         req.resolve(payload);
       } else {
-        req.reject(new Error(error ?? 'Unknown WASM worker error'));
+        req.reject(new Error(error ?? 'Unknown engine worker error'));
       }
     };
 
     this.worker.onerror = (event) => {
-      const err = new Error(event.message || 'WASM Worker crashed');
+      const err = new Error(event.message || 'Engine Worker crashed');
       for (const req of this.pending.values()) {
         req.reject(err);
       }
@@ -65,16 +66,22 @@ export class WasmEngineClient {
     return this.call<{ version: string }>({ type: 'INIT', baseUrl });
   }
 
-  loadCsv(csvText: string): Promise<LoadDatasetResponse> {
-    return this.call<LoadDatasetResponse>({ type: 'LOAD_CSV', csvText });
+  loadCsv(csvText: string, engineMode: EngineMode = 'wasm'): Promise<LoadDatasetResponse> {
+    return this.call<LoadDatasetResponse>({ type: 'LOAD_CSV', csvText, engineMode });
   }
 
-  runBacktest(config: StrategyConfig): Promise<BacktestResponse> {
-    return this.call<BacktestResponse>({ type: 'RUN_BACKTEST', config });
+  runBacktest(
+    config: StrategyConfig,
+    engineMode: EngineMode = 'wasm'
+  ): Promise<BacktestResponse> {
+    return this.call<BacktestResponse>({ type: 'RUN_BACKTEST', config, engineMode });
   }
 
-  runGridSearch(request: GridSearchRequest): Promise<GridSearchResponse> {
-    return this.call<GridSearchResponse>({ type: 'RUN_GRID_SEARCH', request });
+  runGridSearch(
+    request: GridSearchRequest,
+    engineMode: EngineMode = 'wasm'
+  ): Promise<GridSearchResponse> {
+    return this.call<GridSearchResponse>({ type: 'RUN_GRID_SEARCH', request, engineMode });
   }
 
   dispose(): void {

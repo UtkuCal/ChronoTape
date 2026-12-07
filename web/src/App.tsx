@@ -6,6 +6,7 @@ import {
   SAMPLE_DATASETS,
   type SampleDatasetOption,
 } from './components/CsvDropzone';
+import { EngineSwitch, type LatencySample } from './components/EngineSwitch';
 import { EquityChart, type EquityChartHandle } from './components/EquityChart';
 import { HeatmapCanvas } from './components/HeatmapCanvas';
 import { MetricsBar } from './components/MetricsBar';
@@ -17,6 +18,7 @@ import {
   DEFAULT_STRATEGY_CONFIG,
   type BacktestResponse,
   type DatasetMeta,
+  type EngineMode,
   type GridSearchResponse,
   type OhlcvColumns,
   type OptimizationMetric,
@@ -28,8 +30,10 @@ import {
   type GridAxisMode,
   type GridResolution,
 } from './utils/gridPresets';
+import { generateSyntheticBenchmarkCsv } from './utils/syntheticData';
 
 const MAX_DROP_BYTES = 150 * 1024 * 1024;
+const MAX_LATENCY_SAMPLES = 20;
 
 type MainView = 'chart' | 'heatmap';
 
@@ -53,6 +57,7 @@ export default function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
   const [engineVersion, setEngineVersion] = useState<string>('');
+  const [engineMode, setEngineMode] = useState<EngineMode>('wasm');
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mainView, setMainView] = useState<MainView>('chart');
@@ -69,6 +74,11 @@ export default function App() {
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [selectedTradeIdx, setSelectedTradeIdx] = useState<number | null>(null);
 
+  // Live latency telemetry for WASM vs Pure JS comparison
+  const [latencyHistory, setLatencyHistory] = useState<LatencySample[]>([]);
+  const [lastWasmMs, setLastWasmMs] = useState<number | null>(null);
+  const [lastJsMs, setLastJsMs] = useState<number | null>(null);
+
   // 2D Grid Search Heatmap state
   const [gridMetric, setGridMetric] = useState<OptimizationMetric>('netReturnPct');
   const [gridAxisMode, setGridAxisMode] = useState<GridAxisMode>('strategy');
@@ -82,10 +92,13 @@ export default function App() {
   const strategyConfigRef = useRef<StrategyConfig>(strategyConfig);
   strategyConfigRef.current = strategyConfig;
 
+  const engineModeRef = useRef<EngineMode>(engineMode);
+  engineModeRef.current = engineMode;
+
   // Latest-wins coalescing + sequence guard prevents worker backlog & stale UI updates while dragging sliders.
   const backtestSeqRef = useRef(0);
   const backtestInFlightRef = useRef(false);
-  const queuedConfigRef = useRef<StrategyConfig | null>(null);
+  const queuedBacktestRef = useRef<{ config: StrategyConfig; mode: EngineMode } | null>(null);
   const loadSeqRef = useRef(0);
   const gridSeqRef = useRef(0);
   const dragDepthRef = useRef(0);
@@ -98,80 +111,114 @@ export default function App() {
     [strategyConfig.type, gridAxisMode, gridResolution]
   );
 
-  const runCoalescedBacktest = useCallback(async (config: StrategyConfig) => {
-    const client = clientRef.current;
-    if (!client) return;
-
-    if (backtestInFlightRef.current) {
-      queuedConfigRef.current = config;
-      return;
-    }
-
-    backtestInFlightRef.current = true;
-    let nextConfig: StrategyConfig | null = config;
-
-    try {
-      while (nextConfig !== null) {
-        const currentConfig: StrategyConfig = nextConfig;
-        queuedConfigRef.current = null;
-        const seq = ++backtestSeqRef.current;
-
-        try {
-          const bt = await client.runBacktest(currentConfig);
-          if (seq === backtestSeqRef.current) {
-            setResult(bt);
-            setBacktestError(null);
-          }
-        } catch (err) {
-          if (seq === backtestSeqRef.current) {
-            setBacktestError(err instanceof Error ? err.message : String(err));
-          }
-        }
-
-        nextConfig = queuedConfigRef.current;
-      }
-    } finally {
-      backtestInFlightRef.current = false;
+  const recordLatency = useCallback((mode: EngineMode, ms: number) => {
+    setLatencyHistory((prev) => {
+      const next = [...prev, { mode, ms }];
+      return next.length > MAX_LATENCY_SAMPLES ? next.slice(-MAX_LATENCY_SAMPLES) : next;
+    });
+    if (mode === 'wasm') {
+      setLastWasmMs(ms);
+    } else {
+      setLastJsMs(ms);
     }
   }, []);
 
-  const runGridSweep = useCallback(async () => {
-    const client = clientRef.current;
-    if (!client) return;
+  const resetLatencyComparison = useCallback(() => {
+    setLatencyHistory([]);
+    setLastWasmMs(null);
+    setLastJsMs(null);
+  }, []);
 
-    const seq = ++gridSeqRef.current;
-    setIsGridRunning(true);
-    setGridError(null);
+  const runCoalescedBacktest = useCallback(
+    async (config: StrategyConfig, modeOverride?: EngineMode) => {
+      const client = clientRef.current;
+      if (!client) return;
 
-    try {
-      const res = await client.runGridSearch({
-        baseConfig: strategyConfigRef.current,
-        xParam: gridPreset.xParam,
-        xValues: gridPreset.xValues,
-        yParam: gridPreset.yParam,
-        yValues: gridPreset.yValues,
-        metric: gridMetric,
-      });
-      if (seq === gridSeqRef.current) {
-        setGridResult(res);
+      const targetMode = modeOverride ?? engineModeRef.current;
+      if (backtestInFlightRef.current) {
+        queuedBacktestRef.current = { config, mode: targetMode };
+        return;
       }
-    } catch (err) {
-      if (seq === gridSeqRef.current) {
-        setGridError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (seq === gridSeqRef.current) {
-        setIsGridRunning(false);
-      }
-    }
-  }, [gridPreset, gridMetric]);
 
-  // Automatically sweep whenever Heatmap view is active and axes/metric/strategy-type/dataset change.
+      backtestInFlightRef.current = true;
+      let nextJob: { config: StrategyConfig; mode: EngineMode } | null = {
+        config,
+        mode: targetMode,
+      };
+
+      try {
+        while (nextJob !== null) {
+          const job: { config: StrategyConfig; mode: EngineMode } = nextJob;
+          queuedBacktestRef.current = null;
+          const seq = ++backtestSeqRef.current;
+
+          try {
+            const bt = await client.runBacktest(job.config, job.mode);
+            if (seq === backtestSeqRef.current) {
+              setResult(bt);
+              setBacktestError(null);
+              recordLatency(job.mode, bt.metrics.computeTimeMs);
+            }
+          } catch (err) {
+            if (seq === backtestSeqRef.current) {
+              setBacktestError(err instanceof Error ? err.message : String(err));
+            }
+          }
+
+          nextJob = queuedBacktestRef.current;
+        }
+      } finally {
+        backtestInFlightRef.current = false;
+      }
+    },
+    [recordLatency]
+  );
+
+  const runGridSweep = useCallback(
+    async (modeOverride?: EngineMode) => {
+      const client = clientRef.current;
+      if (!client) return;
+
+      const targetMode = modeOverride ?? engineModeRef.current;
+      const seq = ++gridSeqRef.current;
+      setIsGridRunning(true);
+      setGridError(null);
+
+      try {
+        const res = await client.runGridSearch(
+          {
+            baseConfig: strategyConfigRef.current,
+            xParam: gridPreset.xParam,
+            xValues: gridPreset.xValues,
+            yParam: gridPreset.yParam,
+            yValues: gridPreset.yValues,
+            metric: gridMetric,
+          },
+          targetMode
+        );
+        if (seq === gridSeqRef.current) {
+          setGridResult(res);
+          recordLatency(targetMode, res.computeTimeMs);
+        }
+      } catch (err) {
+        if (seq === gridSeqRef.current) {
+          setGridError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (seq === gridSeqRef.current) {
+          setIsGridRunning(false);
+        }
+      }
+    },
+    [gridPreset, gridMetric, recordLatency]
+  );
+
+  // Automatically sweep whenever Heatmap view is active and axes/metric/strategy-type/dataset/engine change.
   useEffect(() => {
     if (status === 'ready' && mainView === 'heatmap' && datasetVersion > 0) {
-      void runGridSweep();
+      void runGridSweep(engineMode);
     }
-  }, [status, mainView, datasetVersion, runGridSweep]);
+  }, [status, mainView, datasetVersion, engineMode, runGridSweep]);
 
   const loadCsvIntoEngine = useCallback(
     async (id: string, label: string, csvText: string) => {
@@ -183,7 +230,7 @@ export default function App() {
       setCsvError(null);
 
       try {
-        const loaded = await client.loadCsv(csvText);
+        const loaded = await client.loadCsv(csvText, engineModeRef.current);
         if (seq !== loadSeqRef.current) return;
 
         setActiveDatasetId(id);
@@ -192,9 +239,10 @@ export default function App() {
         setOhlcv(loaded.ohlcv);
         setSelectedTradeIdx(null);
         setGridResult(null);
+        resetLatencyComparison();
         setDatasetVersion((v) => v + 1);
 
-        await runCoalescedBacktest(strategyConfigRef.current);
+        await runCoalescedBacktest(strategyConfigRef.current, engineModeRef.current);
       } catch (err) {
         if (seq === loadSeqRef.current) {
           setCsvError(err instanceof Error ? err.message : String(err));
@@ -205,7 +253,7 @@ export default function App() {
         }
       }
     },
-    [runCoalescedBacktest]
+    [runCoalescedBacktest, resetLatencyComparison]
   );
 
   const handleSelectSample = useCallback(
@@ -226,6 +274,21 @@ export default function App() {
     },
     [loadCsvIntoEngine]
   );
+
+  const handleGenerateBenchmark = useCallback(() => {
+    setIsLoadingData(true);
+    setCsvError(null);
+    // Defer generation by a tick so the UI displays LOADING state immediately.
+    window.setTimeout(() => {
+      try {
+        const csvText = generateSyntheticBenchmarkCsv(100_000);
+        void loadCsvIntoEngine('bench_100k', 'BENCH 100K · 1M', csvText);
+      } catch (err) {
+        setCsvError(err instanceof Error ? err.message : String(err));
+        setIsLoadingData(false);
+      }
+    }, 16);
+  }, [loadCsvIntoEngine]);
 
   const handleLoadCustomCsv = useCallback(
     (fileName: string, csvText: string) => {
@@ -254,15 +317,17 @@ export default function App() {
         const csvText = await resp.text();
         if (cancelled) return;
 
-        const loaded = await client.loadCsv(csvText);
+        const loaded = await client.loadCsv(csvText, 'wasm');
         if (cancelled) return;
         setMeta(loaded.meta);
         setOhlcv(loaded.ohlcv);
         setDatasetVersion(1);
 
-        const bt = await client.runBacktest(DEFAULT_STRATEGY_CONFIG);
+        const bt = await client.runBacktest(DEFAULT_STRATEGY_CONFIG, 'wasm');
         if (cancelled) return;
         setResult(bt);
+        setLatencyHistory([{ mode: 'wasm', ms: bt.metrics.computeTimeMs }]);
+        setLastWasmMs(bt.metrics.computeTimeMs);
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
@@ -345,12 +410,33 @@ export default function App() {
     };
   }, [handleLoadCustomCsv]);
 
+  const handleSwitchMainView = useCallback(
+    (nextView: MainView) => {
+      if (nextView === mainView) return;
+      setMainView(nextView);
+      resetLatencyComparison();
+    },
+    [mainView, resetLatencyComparison]
+  );
+
+  const handleEngineModeChange = useCallback(
+    (nextMode: EngineMode) => {
+      if (nextMode === engineModeRef.current) return;
+      engineModeRef.current = nextMode;
+      setEngineMode(nextMode);
+      if (status === 'ready') {
+        void runCoalescedBacktest(strategyConfigRef.current, nextMode);
+      }
+    },
+    [status, runCoalescedBacktest]
+  );
+
   const handleStrategyConfigChange = useCallback(
     (next: StrategyConfig) => {
       setStrategyConfig(next);
       setSelectedTradeIdx(null);
       if (status === 'ready') {
-        void runCoalescedBacktest(next);
+        void runCoalescedBacktest(next, engineModeRef.current);
       }
     },
     [status, runCoalescedBacktest]
@@ -408,9 +494,9 @@ export default function App() {
       )}
 
       {/* Top Terminal Status Strip */}
-      <header className="flex h-10 shrink-0 items-center justify-between border-b border-[#1e222b] bg-[#101217] px-3">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+      <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#1e222b] bg-[#101217] px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             <span className="inline-flex h-5 w-5 items-center justify-center border border-amber-500/60 bg-amber-500/15 font-mono text-[10px] font-bold text-amber-400">
               CT
             </span>
@@ -419,14 +505,14 @@ export default function App() {
             </span>
           </div>
 
-          <span className="h-4 w-px bg-[#1e222b]" />
+          <span className="h-4 w-px shrink-0 bg-[#1e222b]" />
 
           {status === 'ready' && (
             <>
               <button
                 type="button"
                 onClick={() => setSidebarOpen((prev) => !prev)}
-                className={`border px-2 py-0.5 font-mono text-[10px] tracking-wider transition-colors ${
+                className={`shrink-0 border px-2 py-0.5 font-mono text-[10px] tracking-wider transition-colors ${
                   sidebarOpen
                     ? 'border-amber-500/50 bg-amber-500/12 text-amber-300'
                     : 'border-[#1e222b] bg-[#090a0d] text-[#8b93a6] hover:border-[#2c3240] hover:text-[#e5e7eb]'
@@ -437,10 +523,10 @@ export default function App() {
               </button>
 
               {/* Primary Workspace View Switch: Chart vs 2D Heatmap */}
-              <div className="flex items-center border border-[#1e222b] bg-[#090a0d] font-mono text-[10px] tracking-wider">
+              <div className="flex shrink-0 items-center border border-[#1e222b] bg-[#090a0d] font-mono text-[10px] tracking-wider">
                 <button
                   type="button"
-                  onClick={() => setMainView('chart')}
+                  onClick={() => handleSwitchMainView('chart')}
                   className={`px-2.5 py-0.5 transition-colors ${
                     mainView === 'chart'
                       ? 'bg-amber-500/15 font-semibold text-amber-300'
@@ -451,7 +537,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMainView('heatmap')}
+                  onClick={() => handleSwitchMainView('heatmap')}
                   className={`border-l border-[#1e222b] px-2.5 py-0.5 transition-colors ${
                     mainView === 'heatmap'
                       ? 'bg-amber-500/15 font-semibold text-amber-300'
@@ -464,45 +550,45 @@ export default function App() {
             </>
           )}
 
-          <div className="hidden items-center gap-2 font-mono text-[11px] text-[#8b93a6] sm:flex">
-            <span className="text-[#e5e7eb]">{datasetLabel}</span>
+          <div className="hidden min-w-0 items-center gap-2 truncate font-mono text-[11px] text-[#8b93a6] md:flex">
+            <span className="truncate text-[#e5e7eb]">{datasetLabel}</span>
             {meta && (
               <>
                 <span className="text-[#555d70]">·</span>
-                <span>{meta.barCount.toLocaleString('en-US')} bars</span>
-                <span className="hidden text-[#555d70] lg:inline">·</span>
-                <span className="hidden lg:inline">
-                  {(meta.memoryBytes / 1024).toFixed(1)} KB SoA
-                </span>
+                <span className="shrink-0">{meta.barCount.toLocaleString('en-US')} bars</span>
               </>
             )}
           </div>
 
-          <span className="hidden h-4 w-px bg-[#1e222b] xl:inline-block" />
-
-          <span className="hidden border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 xl:inline-block">
+          <span className="hidden shrink-0 border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 2xl:inline-block">
             {strategySummary(strategyConfig)}
           </span>
         </div>
 
-        {/* Right Engine Status */}
-        <div className="flex items-center gap-2 font-mono text-[11px]">
-          <span
-            className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] tracking-wider ${
-              status === 'ready'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : status === 'error'
+        {/* Right Engine Switch & Live Latency Sparkline */}
+        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
+          {status === 'ready' ? (
+            <EngineSwitch
+              mode={engineMode}
+              wasmVersion={engineVersion}
+              disabled={isLoadingData}
+              history={latencyHistory}
+              lastWasmMs={lastWasmMs}
+              lastJsMs={lastJsMs}
+              onChangeMode={handleEngineModeChange}
+            />
+          ) : (
+            <span
+              className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] tracking-wider ${
+                status === 'error'
                   ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
                   : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            <span className="h-1.5 w-1.5 bg-current" />
-            {status === 'ready'
-              ? `C++ WASM v${engineVersion}`
-              : status === 'error'
-                ? 'ENGINE ERROR'
-                : 'BOOTING WASM'}
-          </span>
+              }`}
+            >
+              <span className="h-1.5 w-1.5 bg-current" />
+              {status === 'error' ? 'ENGINE ERROR' : 'BOOTING WASM'}
+            </span>
+          )}
         </div>
       </header>
 
@@ -513,6 +599,7 @@ export default function App() {
           initialCapital={strategyConfig.initialCapital}
           trades={trades}
           meta={meta}
+          engineMode={engineMode}
         />
       )}
 
@@ -526,6 +613,7 @@ export default function App() {
               isLoading={isLoadingData}
               error={csvError}
               onSelectSample={(sample) => void handleSelectSample(sample)}
+              onGenerateBenchmark={handleGenerateBenchmark}
               onLoadCsvFile={handleLoadCustomCsv}
               onReportError={setCsvError}
             />
@@ -576,7 +664,7 @@ export default function App() {
                     onChangeMetric={setGridMetric}
                     onChangeAxisMode={setGridAxisMode}
                     onChangeResolution={setGridResolution}
-                    onRunSweep={() => void runGridSweep()}
+                    onRunSweep={() => void runGridSweep(engineMode)}
                     onApplyConfig={handleStrategyConfigChange}
                   />
                 )}

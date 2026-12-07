@@ -1,10 +1,11 @@
-import type { DatasetMeta, PerformanceMetrics, Trade } from '../types/engine';
+import type { DatasetMeta, EngineMode, PerformanceMetrics, Trade } from '../types/engine';
 
 export interface MetricsBarProps {
   metrics: PerformanceMetrics | null;
   initialCapital: number;
   trades: Trade[];
   meta: DatasetMeta | null;
+  engineMode: EngineMode;
 }
 
 function formatMoney(val: number): string {
@@ -14,7 +15,13 @@ function formatMoney(val: number): string {
   })}`;
 }
 
-export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBarProps) {
+export function MetricsBar({
+  metrics,
+  initialCapital,
+  trades,
+  meta,
+  engineMode,
+}: MetricsBarProps) {
   const winningCount = trades.reduce((acc, tr) => acc + (tr.pnl > 0 ? 1 : 0), 0);
   const losingCount = trades.reduce((acc, tr) => acc + (tr.pnl < 0 ? 1 : 0), 0);
 
@@ -133,15 +140,27 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
       />
 
       <KpiCell
-        label="ENGINE LATENCY"
-        tooltip="Wall-clock compute time spent inside the C++20 WebAssembly backtest loop (excluding browser rendering)."
+        label={engineMode === 'wasm' ? 'WASM LATENCY' : 'PURE JS LATENCY'}
+        tooltip={
+          engineMode === 'wasm'
+            ? 'Wall-clock compute time spent inside the C++20 WebAssembly backtest loop (excluding browser rendering).'
+            : 'Wall-clock compute time spent inside the Pure JavaScript reference backtest loop (identical algorithm, <= 1e-6 parity).'
+        }
         value={metrics ? `${metrics.computeTimeMs.toFixed(3)} ms` : '—'}
         sub={
           meta
             ? `Parse ${meta.parseTimeMs.toFixed(2)} ms · ${meta.barCount.toLocaleString('en-US')} bars`
-            : 'C++20 WASM'
+            : engineMode === 'wasm'
+              ? 'C++20 WASM'
+              : 'Pure JS'
         }
-        valueClass={metrics ? 'text-amber-400' : 'text-[#737c91]'}
+        valueClass={
+          !metrics
+            ? 'text-[#737c91]'
+            : engineMode === 'wasm'
+              ? 'text-amber-400'
+              : 'text-sky-400'
+        }
       />
     </section>
   );

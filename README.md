@@ -4,7 +4,7 @@
 
 A high-performance financial strategy backtesting, parameter optimization, and market replay studio powered by a **C++20 / WebAssembly** compute core and a **TypeScript / React** interactive frontend.
 
-> **Status:** Active development — Phase 5 (Interactive 2D heatmap & C++ vs Pure JS benchmark)
+> **Status:** Active development — Phase 6 (Market Replay, C++ profiling & GitHub Pages launch)
 
 ## Why ChronoTape?
 
@@ -123,5 +123,5 @@ npm run dev
 - [x] **Phase 2:** Deterministic backtest engine, risk metrics, 2D Grid Search optimizer, CLI & benchmarks
 - [x] **Phase 3:** Emscripten WebAssembly bindings, Vite/React app & Web Worker integration
 - [x] **Phase 4:** Interactive candlestick/equity charts, live parameter sliders & drag-and-drop CSV loader
-- [ ] **Phase 5:** Interactive 2D heatmap, pure JS reference engine, parity tests & live speed toggle
+- [x] **Phase 5:** Interactive 2D heatmap, pure JS reference engine, parity tests & live speed toggle
 - [ ] **Phase 6:** Market Replay (`1x–100x`), C++ performance profiling pass & GitHub Pages launch
