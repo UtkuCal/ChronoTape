@@ -10,9 +10,11 @@ import {
   type CandlestickData,
   type HistogramData,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineData,
+  type Logical,
   type LogicalRange,
   type MouseEventParams,
   type SeriesMarker,
@@ -39,7 +41,7 @@ import type {
 
 export interface PriceChartHandle {
   focusBar: (barIndex: number, spanBars?: number) => void;
-  focusTrade: (entryIndex: number, exitIndex: number) => void;
+  focusTrade: (entryIndex: number, exitIndex: number) => LogicalRange | null;
   setVisibleLogicalRange: (range: LogicalRange) => void;
   fitContent: () => void;
 }
@@ -134,6 +136,9 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
   const lineARef = useRef<ISeriesApi<'Line'> | null>(null);
   const lineBRef = useRef<ISeriesApi<'Line'> | null>(null);
   const lineCRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiLowLineRef = useRef<IPriceLine | null>(null);
+  const rsiHighLineRef = useRef<IPriceLine | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   const ohlcvRef = useRef<OhlcvColumns | null>(ohlcv);
@@ -187,20 +192,28 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         const to = Math.min(maxIdx, clamped + half);
         chart.timeScale().setVisibleLogicalRange({ from, to });
       },
-      focusTrade(entryIndex: number, exitIndex: number) {
+      focusTrade(entryIndex: number, exitIndex: number): LogicalRange | null {
         const chart = chartRef.current;
         const data = ohlcvRef.current;
-        if (!chart || !data || data.timestamps.length === 0) return;
+        if (!chart || !data || data.timestamps.length === 0) return null;
 
         const maxIdx = data.timestamps.length - 1;
         const lo = Math.max(0, Math.min(entryIndex, exitIndex));
         const hi = Math.min(maxIdx, Math.max(entryIndex, exitIndex));
-        const span = hi - lo + 1;
-        const pad = Math.max(20, Math.round(span * 0.45));
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, lo - pad),
-          to: Math.min(maxIdx, hi + pad),
-        });
+        const span = Math.max(1, hi - lo + 1);
+        const pad = Math.max(15, Math.round(span * 0.2));
+        const range: LogicalRange = {
+          from: Math.max(-4, lo - pad) as Logical,
+          to: Math.min(maxIdx + 6, hi + pad) as Logical,
+        };
+
+        isExternalSyncRef.current = true;
+        try {
+          chart.timeScale().setVisibleLogicalRange(range);
+        } finally {
+          isExternalSyncRef.current = false;
+        }
+        return range;
       },
       setVisibleLogicalRange(range: LogicalRange) {
         const chart = chartRef.current;
@@ -265,7 +278,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         secondsVisible: false,
         rightOffset: 8,
         barSpacing: 7,
-        minBarSpacing: 1.5,
+        minBarSpacing: 0.25,
       },
       handleScroll: {
         mouseWheel: true,
@@ -326,6 +339,24 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       crosshairMarkerRadius: 2,
     });
 
+    const rsiSeries = chart.addSeries(LineSeries, {
+      priceScaleId: 'rsi',
+      color: '#f59e0b',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerRadius: 2,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
+    rsiSeries.priceScale().applyOptions({
+      scaleMargins: {
+        top: 0.78,
+        bottom: 0.02,
+      },
+    });
+
     const markersPlugin = createSeriesMarkers(candleSeries, []);
 
     const onCrosshairMove = (param: MouseEventParams<Time>) => {
@@ -356,6 +387,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     lineARef.current = lineA;
     lineBRef.current = lineB;
     lineCRef.current = lineC;
+    rsiSeriesRef.current = rsiSeries;
     markersPluginRef.current = markersPlugin;
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -383,6 +415,9 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       lineARef.current = null;
       lineBRef.current = null;
       lineCRef.current = null;
+      rsiSeriesRef.current = null;
+      rsiLowLineRef.current = null;
+      rsiHighLineRef.current = null;
       markersPluginRef.current = null;
     };
   }, [readoutFromIndex]);
@@ -431,17 +466,30 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     chartRef.current?.timeScale().fitContent();
   }, [ohlcv]);
 
-  // Update strategy indicator overlay lines.
+  // Update strategy indicator overlay lines & RSI sub-band.
   useEffect(() => {
     const lineA = lineARef.current;
     const lineB = lineBRef.current;
     const lineC = lineCRef.current;
-    if (!lineA || !lineB || !lineC) return;
+    const rsiSeries = rsiSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!lineA || !lineB || !lineC || !rsiSeries || !volumeSeries) return;
+
+    if (rsiLowLineRef.current) {
+      rsiSeries.removePriceLine(rsiLowLineRef.current);
+      rsiLowLineRef.current = null;
+    }
+    if (rsiHighLineRef.current) {
+      rsiSeries.removePriceLine(rsiHighLineRef.current);
+      rsiHighLineRef.current = null;
+    }
 
     if (!showIndicators || !ohlcv || !overlays || ohlcv.timestamps.length === 0) {
       lineA.setData([]);
       lineB.setData([]);
       lineC.setData([]);
+      rsiSeries.setData([]);
+      volumeSeries.applyOptions({ visible: true });
       return;
     }
 
@@ -459,6 +507,8 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA));
       lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorB));
       lineC.setData([]);
+      rsiSeries.setData([]);
+      volumeSeries.applyOptions({ visible: true });
     } else if (strategyConfig.type === 'bollinger_breakout') {
       lineA.applyOptions({
         color: '#f59e0b',
@@ -478,13 +528,40 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerMiddle));
       lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerUpper));
       lineC.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerLower));
+      rsiSeries.setData([]);
+      volumeSeries.applyOptions({ visible: true });
     } else {
-      // RSI is an oscillator (0..100); keep price scale clean and show RSI in crosshair HUD.
+      // RSI mode: render 0–100 RSI oscillator + oversold/overbought thresholds in the bottom band.
       lineA.setData([]);
       lineB.setData([]);
       lineC.setData([]);
+      volumeSeries.applyOptions({ visible: false });
+      rsiSeries.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA));
+      rsiLowLineRef.current = rsiSeries.createPriceLine({
+        price: strategyConfig.thresholdLow,
+        color: 'rgba(16, 185, 129, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: `RSI ${strategyConfig.thresholdLow}`,
+      });
+      rsiHighLineRef.current = rsiSeries.createPriceLine({
+        price: strategyConfig.thresholdHigh,
+        color: 'rgba(244, 63, 94, 0.55)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: `RSI ${strategyConfig.thresholdHigh}`,
+      });
     }
-  }, [ohlcv, overlays, strategyConfig.type, showIndicators]);
+  }, [
+    ohlcv,
+    overlays,
+    strategyConfig.type,
+    strategyConfig.thresholdLow,
+    strategyConfig.thresholdHigh,
+    showIndicators,
+  ]);
 
   // Update BUY / SELL trade markers.
   useEffect(() => {
@@ -595,7 +672,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
 
           {activeReadout ? (
             <>
-              <span className="text-[#555d70]">{formatUtcTimestamp(activeReadout.time)}</span>
+              <span className="text-[#737c91]">{formatUtcTimestamp(activeReadout.time)}</span>
               <div className="flex items-center gap-2 text-[#8b93a6]">
                 <span>
                   O <span className="text-[#e5e7eb]">{formatPrice(activeReadout.open)}</span>

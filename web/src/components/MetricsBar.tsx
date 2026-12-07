@@ -22,7 +22,7 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
   const isPositive = (metrics?.netReturnPct ?? 0) >= 0;
 
   const sharpeClass = !metrics
-    ? 'text-[#555d70]'
+    ? 'text-[#737c91]'
     : metrics.sharpeRatio >= 1.5
       ? 'text-emerald-400'
       : metrics.sharpeRatio >= 0.5
@@ -37,6 +37,8 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
         ? '∞ (999+)'
         : metrics.profitFactor.toFixed(2);
 
+  const tradeWord = metrics?.totalTrades === 1 ? 'trade' : 'trades';
+
   return (
     <section
       aria-label="Performance KPIs"
@@ -44,17 +46,19 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
     >
       <KpiCell
         label="FINAL EQUITY"
+        tooltip="Ending portfolio value after all closed trades, commissions, and slippage."
         value={metrics ? formatMoney(metrics.finalEquity) : '—'}
         sub={
           metrics
             ? `${netPnl >= 0 ? '+' : '-'}${formatMoney(Math.abs(netPnl))} vs ${formatMoney(initialCapital)}`
             : 'Awaiting run'
         }
-        valueClass={metrics ? (isPositive ? 'text-[#e5e7eb]' : 'text-rose-300') : 'text-[#555d70]'}
+        valueClass={metrics ? (isPositive ? 'text-[#e5e7eb]' : 'text-rose-300') : 'text-[#737c91]'}
       />
 
       <KpiCell
         label="NET RETURN"
+        tooltip="Total percentage gain or loss compared to initial capital."
         value={
           metrics
             ? `${metrics.netReturnPct >= 0 ? '+' : ''}${metrics.netReturnPct.toFixed(2)}%`
@@ -63,7 +67,7 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
         sub={metrics ? (isPositive ? 'Outperforming cash' : 'Below initial capital') : '—'}
         valueClass={
           !metrics
-            ? 'text-[#555d70]'
+            ? 'text-[#737c91]'
             : isPositive
               ? 'text-emerald-400'
               : 'text-rose-400'
@@ -72,11 +76,12 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
       <KpiCell
         label="MAX DRAWDOWN"
+        tooltip="Largest peak-to-trough percentage drop in portfolio equity. Smaller magnitude means lower downside risk."
         value={metrics ? `-${metrics.maxDrawdownPct.toFixed(2)}%` : '—'}
         sub="Peak-to-trough equity"
         valueClass={
           !metrics
-            ? 'text-[#555d70]'
+            ? 'text-[#737c91]'
             : metrics.maxDrawdownPct > 20
               ? 'text-rose-400'
               : metrics.maxDrawdownPct > 10
@@ -87,6 +92,7 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
       <KpiCell
         label="SHARPE RATIO"
+        tooltip="Risk-adjusted return (annualized via Welford online variance). Above 1.0 is generally solid; above 2.0 is strong."
         value={metrics ? metrics.sharpeRatio.toFixed(2) : '—'}
         sub="Annualized (Welford)"
         valueClass={sharpeClass}
@@ -94,15 +100,16 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
       <KpiCell
         label="WIN RATE"
+        tooltip="Percentage of executed trades that ended with a positive net PnL."
         value={metrics ? `${metrics.winRatePct.toFixed(1)}%` : '—'}
         sub={
           metrics
-            ? `${metrics.totalTrades} trades (${winningCount}W / ${losingCount}L)`
+            ? `${metrics.totalTrades} ${tradeWord} (${winningCount}W / ${losingCount}L)`
             : '0 trades'
         }
         valueClass={
           !metrics
-            ? 'text-[#555d70]'
+            ? 'text-[#737c91]'
             : metrics.winRatePct >= 50
               ? 'text-emerald-400'
               : 'text-[#e5e7eb]'
@@ -111,11 +118,12 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
       <KpiCell
         label="PROFIT FACTOR"
+        tooltip="Gross winning PnL divided by gross losing PnL. Above 1.5 means winners out-earned losers by 1.5x or more."
         value={pfDisplay}
         sub="Gross profit / loss"
         valueClass={
           !metrics
-            ? 'text-[#555d70]'
+            ? 'text-[#737c91]'
             : metrics.profitFactor >= 1.5
               ? 'text-emerald-400'
               : metrics.profitFactor >= 1.0
@@ -126,13 +134,14 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
       <KpiCell
         label="ENGINE LATENCY"
+        tooltip="Wall-clock compute time spent inside the C++20 WebAssembly backtest loop (excluding browser rendering)."
         value={metrics ? `${metrics.computeTimeMs.toFixed(3)} ms` : '—'}
         sub={
           meta
             ? `Parse ${meta.parseTimeMs.toFixed(2)} ms · ${meta.barCount.toLocaleString('en-US')} bars`
             : 'C++20 WASM'
         }
-        valueClass={metrics ? 'text-amber-400' : 'text-[#555d70]'}
+        valueClass={metrics ? 'text-amber-400' : 'text-[#737c91]'}
       />
     </section>
   );
@@ -140,19 +149,28 @@ export function MetricsBar({ metrics, initialCapital, trades, meta }: MetricsBar
 
 interface KpiCellProps {
   label: string;
+  tooltip: string;
   value: string;
   sub: string;
   valueClass: string;
 }
 
-function KpiCell({ label, value, sub, valueClass }: KpiCellProps) {
+function KpiCell({ label, tooltip, value, sub, valueClass }: KpiCellProps) {
   return (
-    <div className="flex flex-col justify-between px-3 py-2">
-      <span className="font-mono text-[10px] tracking-[0.1em] text-[#8b93a6]">{label}</span>
+    <div className="flex flex-col justify-between px-3 py-2" title={tooltip}>
+      <div className="flex items-center justify-between gap-1">
+        <span className="font-mono text-[10px] tracking-[0.1em] text-[#9aa3b5]">{label}</span>
+        <span
+          aria-hidden="true"
+          className="cursor-help font-mono text-[9px] text-[#636c80] transition-colors hover:text-amber-400"
+        >
+          ?
+        </span>
+      </div>
       <span className={`mt-0.5 font-mono text-base font-semibold leading-tight ${valueClass}`}>
         {value}
       </span>
-      <span className="mt-0.5 truncate font-mono text-[10px] text-[#555d70]">{sub}</span>
+      <span className="mt-0.5 truncate font-mono text-[10px] text-[#737c91]">{sub}</span>
     </div>
   );
 }

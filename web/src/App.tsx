@@ -303,7 +303,10 @@ export default function App() {
 
   const handleSelectTrade = useCallback((tradeIndex: number, trade: Trade) => {
     setSelectedTradeIdx(tradeIndex);
-    priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
+    const range = priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
+    if (range) {
+      equityChartRef.current?.setVisibleLogicalRange(range);
+    }
   }, []);
 
   const handleResetSelection = useCallback(() => {

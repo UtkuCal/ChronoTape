@@ -106,7 +106,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
           })}
         </div>
         {activeMeta && (
-          <div className="mt-1.5 font-mono text-[10px] text-[#555d70]">{activeMeta.desc}</div>
+          <div className="mt-1.5 font-mono text-[10px] text-[#737c91]">{activeMeta.desc}</div>
         )}
       </div>
 
@@ -120,6 +120,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
           <>
             <SliderRow
               label="FAST SMA PERIOD"
+              tooltip="Short-term moving average window. Buys when Fast SMA crosses above Slow SMA."
               valueDisplay={`${config.fastPeriod} bars`}
               min={2}
               max={100}
@@ -130,6 +131,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
             />
             <SliderRow
               label="SLOW SMA PERIOD"
+              tooltip="Long-term trend moving average window. Sells when Fast SMA crosses below Slow SMA."
               valueDisplay={`${config.slowPeriod} bars`}
               min={5}
               max={250}
@@ -145,6 +147,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
           <>
             <SliderRow
               label="RSI PERIOD"
+              tooltip="Wilder Relative Strength Index lookback window (0–100 momentum oscillator)."
               valueDisplay={`${config.fastPeriod} bars`}
               min={2}
               max={50}
@@ -155,6 +158,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
             />
             <SliderRow
               label="OVERSOLD (BUY)"
+              tooltip="Enters long on the next bar open whenever RSI drops to or below this level."
               valueDisplay={`${config.thresholdLow.toFixed(0)}`}
               min={5}
               max={49}
@@ -165,6 +169,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
             />
             <SliderRow
               label="OVERBOUGHT (SELL)"
+              tooltip="Exits position on the next bar open whenever RSI rises to or above this level."
               valueDisplay={`${config.thresholdHigh.toFixed(0)}`}
               min={51}
               max={95}
@@ -180,6 +185,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
           <>
             <SliderRow
               label="BOLLINGER PERIOD"
+              tooltip="Rolling SMA and volatility window used to construct upper and lower price bands."
               valueDisplay={`${config.fastPeriod} bars`}
               min={5}
               max={100}
@@ -190,6 +196,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
             />
             <SliderRow
               label="STD DEV MULTIPLIER"
+              tooltip="Band width in standard deviations (σ). Higher σ requires stronger breakouts to trigger."
               valueDisplay={`${config.bbStdDev.toFixed(1)}σ`}
               min={0.5}
               max={4.0}
@@ -210,6 +217,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
         <SliderRow
           label="INITIAL CAPITAL"
+          tooltip="Starting cash balance invested in full on each entry signal."
           valueDisplay={`$${config.initialCapital.toLocaleString('en-US')}`}
           min={1000}
           max={100000}
@@ -221,8 +229,9 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
         <SliderRow
           label="STOP-LOSS"
+          tooltip="Automatic exit if intra-bar low drops by this % below entry price (evaluated before Take-Profit)."
           valueDisplay={config.stopLossPct > 0 ? `${(config.stopLossPct * 100).toFixed(1)}%` : 'OFF'}
-          valueAccent={config.stopLossPct > 0 ? 'text-rose-400' : 'text-[#555d70]'}
+          valueAccent={config.stopLossPct > 0 ? 'text-rose-400' : 'text-[#737c91]'}
           min={0}
           max={25}
           step={0.5}
@@ -233,10 +242,11 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
         <SliderRow
           label="TAKE-PROFIT"
+          tooltip="Automatic exit if intra-bar high rises by this % above entry price."
           valueDisplay={
             config.takeProfitPct > 0 ? `${(config.takeProfitPct * 100).toFixed(1)}%` : 'OFF'
           }
-          valueAccent={config.takeProfitPct > 0 ? 'text-emerald-400' : 'text-[#555d70]'}
+          valueAccent={config.takeProfitPct > 0 ? 'text-emerald-400' : 'text-[#737c91]'}
           min={0}
           max={50}
           step={0.5}
@@ -247,6 +257,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
         <SliderRow
           label="COMMISSION / SIDE"
+          tooltip="Exchange trading fee charged on both entry and exit fills."
           valueDisplay={`${(config.commissionRate * 100).toFixed(2)}%`}
           min={0}
           max={0.5}
@@ -258,6 +269,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
         <SliderRow
           label="SLIPPAGE / SIDE"
+          tooltip="Simulated adverse price fill impact on market orders (buys higher, sells lower)."
           valueDisplay={`${(config.slippageRate * 100).toFixed(2)}%`}
           min={0}
           max={0.5}
@@ -273,6 +285,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
 
 interface SliderRowProps {
   label: string;
+  tooltip: string;
   valueDisplay: string;
   valueAccent?: string;
   min: number;
@@ -285,6 +298,7 @@ interface SliderRowProps {
 
 function SliderRow({
   label,
+  tooltip,
   valueDisplay,
   valueAccent = 'text-amber-300',
   min,
@@ -295,9 +309,9 @@ function SliderRow({
   onChange,
 }: SliderRowProps) {
   return (
-    <div>
+    <div title={tooltip}>
       <div className="mb-1 flex items-center justify-between font-mono text-[10px]">
-        <span className="tracking-wider text-[#8b93a6]">{label}</span>
+        <span className="cursor-help tracking-wider text-[#9aa3b5]">{label}</span>
         <span className={`font-semibold ${valueAccent}`}>{valueDisplay}</span>
       </div>
       <input

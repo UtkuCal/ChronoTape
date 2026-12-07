@@ -12,6 +12,13 @@ export interface TradeTableProps {
 
 type TradeFilter = 'all' | 'win' | 'loss';
 
+function formatUsd(val: number): string {
+  return `$${val.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 function formatShortUtc(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -60,7 +67,7 @@ export function TradeTable({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1e222b] px-3 py-1.5 font-mono text-[10px] tracking-wider">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-[#e5e7eb]">TRADE LEDGER</span>
-          <span className="text-[#555d70]">
+          <span className="text-[#737c91]">
             {indexedTrades.length}/{trades.length}
           </span>
         </div>
@@ -124,26 +131,27 @@ export function TradeTable({
                       : 'hover:bg-[#151820]'
                   }`}
                 >
-                  <td className="px-2.5 py-1 text-[#555d70]">{index + 1}</td>
+                  <td className="px-2.5 py-1 text-[#737c91]">{index + 1}</td>
                   <td className="whitespace-nowrap px-2.5 py-1">
-                    <div className="text-[#e5e7eb]">${trade.entryPrice.toFixed(2)}</div>
-                    <div className="text-[10px] text-[#555d70]">
+                    <div className="text-[#e5e7eb]">{formatUsd(trade.entryPrice)}</div>
+                    <div className="text-[10px] text-[#737c91]">
                       {entryTs !== undefined ? formatShortUtc(entryTs) : `#${trade.entryIndex}`}
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-2.5 py-1">
-                    <div className="text-[#e5e7eb]">${trade.exitPrice.toFixed(2)}</div>
-                    <div className="text-[10px] text-[#555d70]">
+                    <div className="text-[#e5e7eb]">{formatUsd(trade.exitPrice)}</div>
+                    <div className="text-[10px] text-[#737c91]">
                       {exitTs !== undefined ? formatShortUtc(exitTs) : `#${trade.exitIndex}`}
                     </div>
                   </td>
-                  <td className="px-2.5 py-1 text-right text-[#8b93a6]">{barsHeld}</td>
+                  <td className="px-2.5 py-1 text-right text-[#9aa3b5]">{barsHeld}</td>
                   <td
                     className={`whitespace-nowrap px-2.5 py-1 text-right ${
                       trade.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    {trade.pnl >= 0 ? '+' : '-'}${Math.abs(trade.pnl).toFixed(2)}
+                    {trade.pnl >= 0 ? '+' : '-'}
+                    {formatUsd(Math.abs(trade.pnl))}
                   </td>
                   <td
                     className={`whitespace-nowrap px-2.5 py-1 text-right ${
@@ -165,7 +173,7 @@ export function TradeTable({
             })}
             {indexedTrades.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-[#555d70]">
+                <td colSpan={7} className="px-3 py-8 text-center text-[#737c91]">
                   {trades.length === 0
                     ? 'No trades executed for the current configuration.'
                     : 'No trades match the active filter.'}

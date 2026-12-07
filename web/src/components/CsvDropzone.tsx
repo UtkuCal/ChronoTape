@@ -121,7 +121,7 @@ export function CsvDropzone({
               }`}
             >
               <div className="text-[10px] font-semibold tracking-wider">{sample.label}</div>
-              <div className="text-[9px] text-[#555d70]">{sample.sublabel}</div>
+              <div className="text-[9px] text-[#737c91]">{sample.sublabel}</div>
             </button>
           );
         })}
@@ -150,7 +150,7 @@ export function CsvDropzone({
         <div className="text-[10px] font-semibold tracking-wider">
           {isDragOver ? 'RELEASE TO PARSE CSV' : 'DROP OHLCV CSV OR BROWSE'}
         </div>
-        <div className="mt-0.5 text-[9px] text-[#555d70]">
+        <div className="mt-0.5 text-[9px] text-[#737c91]">
           timestamp,open,high,low,close,volume
         </div>
         <input

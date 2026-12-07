@@ -1,10 +1,13 @@
 import {
   AreaSeries,
+  BaselineSeries,
   ColorType,
   CrosshairMode,
   LineStyle,
   createChart,
   type AreaData,
+  type AutoscaleInfo,
+  type BaselineData,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
@@ -70,7 +73,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const equitySeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
-  const drawdownSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
+  const drawdownSeriesRef = useRef<ISeriesApi<'Baseline'> | null>(null);
   const baselinePriceLineRef = useRef<IPriceLine | null>(null);
 
   const isExternalSyncRef = useRef(false);
@@ -188,24 +191,38 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
         secondsVisible: false,
         rightOffset: 8,
         barSpacing: 7,
-        minBarSpacing: 1.5,
+        minBarSpacing: 0.25,
       },
     });
 
-    const drawdownSeries = chart.addSeries(AreaSeries, {
+    const drawdownSeries = chart.addSeries(BaselineSeries, {
       priceScaleId: 'left',
-      lineColor: '#f43f5e',
+      baseValue: { type: 'price', price: 0 },
+      topLineColor: 'rgba(244, 63, 94, 0)',
+      topFillColor1: 'rgba(244, 63, 94, 0)',
+      topFillColor2: 'rgba(244, 63, 94, 0)',
+      bottomLineColor: '#f43f5e',
+      bottomFillColor1: 'rgba(244, 63, 94, 0.06)',
+      bottomFillColor2: 'rgba(244, 63, 94, 0.34)',
       lineWidth: 1,
-      topColor: 'rgba(244, 63, 94, 0.28)',
-      bottomColor: 'rgba(244, 63, 94, 0.04)',
-      invertFilledArea: true,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerRadius: 2,
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+        const res = original();
+        if (!res || !res.priceRange) return null;
+        return {
+          ...res,
+          priceRange: {
+            minValue: Math.min(res.priceRange.minValue, -1),
+            maxValue: 0,
+          },
+        };
+      },
       priceFormat: {
         type: 'custom',
         minMove: 0.01,
-        formatter: (price: number) => `${price.toFixed(1)}%`,
+        formatter: (price: number) => (price > 0.001 ? '' : `${price.toFixed(1)}%`),
       },
     });
 
@@ -324,7 +341,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
 
     const n = Math.min(timestamps.length, equityCurve.length);
     const eqData: AreaData<Time>[] = new Array(n);
-    const ddData: AreaData<Time>[] = new Array(n);
+    const ddData: BaselineData<Time>[] = new Array(n);
     const ddArray = new Float64Array(n);
 
     let peak = Math.max(initialCapital, equityCurve[0]);
@@ -360,11 +377,11 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
     if (initialCapital > 0) {
       baselinePriceLineRef.current = eqSeries.createPriceLine({
         price: initialCapital,
-        color: '#555d70',
+        color: '#646d82',
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: 'INIT',
+        axisLabelVisible: false,
+        title: `INIT $${initialCapital.toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
       });
     }
 
@@ -403,7 +420,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
           <span className="font-semibold text-[#e5e7eb]">EQUITY &amp; DRAWDOWN</span>
           {activeReadout && (
             <>
-              <span className="text-[#555d70]">{formatUtcShort(activeReadout.time)}</span>
+              <span className="text-[#737c91]">{formatUtcShort(activeReadout.time)}</span>
               <span className="text-[#8b93a6]">
                 EQ <span className="text-amber-400">{formatEquity(activeReadout.equity)}</span>
               </span>
