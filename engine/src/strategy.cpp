@@ -69,17 +69,16 @@ void generateSignals(const TimeSeries& series, const StrategyConfig& config,
         computeSma(closes, static_cast<std::size_t>(config.fast_period), scratch.indicator_a);
         computeSma(closes, static_cast<std::size_t>(config.slow_period), scratch.indicator_b);
 
-        const auto& fast = scratch.indicator_a;
-        const auto& slow = scratch.indicator_b;
-        for (std::size_t i = 1; i < n; ++i) {
-            if (std::isnan(fast[i - 1]) || std::isnan(slow[i - 1]) || std::isnan(fast[i]) ||
-                std::isnan(slow[i])) {
-                continue;
-            }
+        const double* fast = scratch.indicator_a.data();
+        const double* slow = scratch.indicator_b.data();
+        Signal* sigs = scratch.signals.data();
+        // Start directly after slow SMA warm-up; IEEE-754 comparisons with NaN evaluate false safely.
+        const std::size_t start = static_cast<std::size_t>(config.slow_period);
+        for (std::size_t i = start; i < n; ++i) {
             if (fast[i - 1] <= slow[i - 1] && fast[i] > slow[i]) {
-                scratch.signals[i] = Signal::Buy;
+                sigs[i] = Signal::Buy;
             } else if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) {
-                scratch.signals[i] = Signal::Sell;
+                sigs[i] = Signal::Sell;
             }
         }
         break;
@@ -87,15 +86,17 @@ void generateSignals(const TimeSeries& series, const StrategyConfig& config,
     case StrategyType::RsiReversion: {
         computeRsi(closes, static_cast<std::size_t>(config.fast_period), scratch.indicator_a);
 
-        const auto& rsi = scratch.indicator_a;
-        for (std::size_t i = 0; i < n; ++i) {
-            if (std::isnan(rsi[i])) {
-                continue;
-            }
-            if (rsi[i] <= config.threshold_low) {
-                scratch.signals[i] = Signal::Buy;
-            } else if (rsi[i] >= config.threshold_high) {
-                scratch.signals[i] = Signal::Sell;
+        const double* rsi = scratch.indicator_a.data();
+        Signal* sigs = scratch.signals.data();
+        const double low_thr = config.threshold_low;
+        const double high_thr = config.threshold_high;
+        const std::size_t start = static_cast<std::size_t>(config.fast_period);
+        for (std::size_t i = start; i < n; ++i) {
+            const double v = rsi[i];
+            if (v <= low_thr) {
+                sigs[i] = Signal::Buy;
+            } else if (v >= high_thr) {
+                sigs[i] = Signal::Sell;
             }
         }
         break;
@@ -104,16 +105,17 @@ void generateSignals(const TimeSeries& series, const StrategyConfig& config,
         computeBollingerBands(closes, static_cast<std::size_t>(config.fast_period),
                               config.bb_std_dev, scratch.bollinger);
 
-        const auto& upper = scratch.bollinger.upper;
-        const auto& lower = scratch.bollinger.lower;
-        for (std::size_t i = 0; i < n; ++i) {
-            if (std::isnan(upper[i]) || std::isnan(lower[i])) {
-                continue;
-            }
-            if (closes[i] > upper[i]) {
-                scratch.signals[i] = Signal::Buy;
-            } else if (closes[i] < lower[i]) {
-                scratch.signals[i] = Signal::Sell;
+        const double* close_ptr = closes.data();
+        const double* upper = scratch.bollinger.upper.data();
+        const double* lower = scratch.bollinger.lower.data();
+        Signal* sigs = scratch.signals.data();
+        const std::size_t start = static_cast<std::size_t>(config.fast_period - 1);
+        for (std::size_t i = start; i < n; ++i) {
+            const double c = close_ptr[i];
+            if (c > upper[i]) {
+                sigs[i] = Signal::Buy;
+            } else if (c < lower[i]) {
+                sigs[i] = Signal::Sell;
             }
         }
         break;

@@ -71,18 +71,18 @@ ChronoTape/
 
 ## Native Benchmarks (C++20, Release `-O3`)
 
-Measured locally with `chronotape_bench` (`GCC 16.2.0`, 5 warmup / 50 measured runs, single-threaded):
+Measured locally with `chronotape_bench` (`GCC 16.2.0`, 5 warmup / 50 measured runs, single-threaded — see [docs/benchmarks.md](docs/benchmarks.md) for full before/after profiling details):
 
-| Workload | Median | p95 | p99 | Throughput |
-| :--- | ---: | ---: | ---: | ---: |
-| CSV Parse (`100k` bars) | `14.96 ms` | `20.89 ms` | `22.13 ms` | `6.68 M bars/s` |
-| Indicator: `SMA(50)` (`500k` bars) | `0.42 ms` | `0.62 ms` | `0.78 ms` | `1182.0 M bars/s` |
-| Indicator: `RSI(14)` (`500k` bars) | `1.45 ms` | `2.93 ms` | `3.12 ms` | `344.3 M bars/s` |
-| Indicator: `Bollinger(20)` (`500k` bars) | `1.40 ms` | `2.60 ms` | `2.66 ms` | `357.7 M bars/s` |
-| Backtest: `MA Crossover` (`500k` bars) | `6.11 ms` | `8.02 ms` | `8.51 ms` | `81.8 M bars/s` |
-| Backtest: `RSI Reversion` (`500k` bars) | `5.99 ms` | `8.04 ms` | `10.52 ms` | `83.5 M bars/s` |
-| Backtest: `Bollinger Breakout` (`500k` bars) | `5.43 ms` | `10.58 ms` | `17.41 ms` | `92.0 M bars/s` |
-| 2D Grid Search `20×20` (`100k` bars) | `400.42 ms` | `557.28 ms` | `557.28 ms` | `83.9 M bars/s` |
+| Workload | Before | After (Median) | p95 | p99 | Throughput |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| CSV Parse (`100k` bars) | `16.03 ms` | `14.64 ms` | `20.46 ms` | `20.49 ms` | `6.83 M bars/s` |
+| Indicator: `SMA(50)` (`500k` bars) | `0.42 ms` | `0.42 ms` | `0.62 ms` | `0.89 ms` | `1,195.6 M bars/s` |
+| Indicator: `RSI(14)` (`500k` bars) | `1.45 ms` | `1.42 ms` | `2.21 ms` | `2.44 ms` | `353.2 M bars/s` |
+| Indicator: `Bollinger(20)` (`500k` bars) | `1.22 ms` | `1.20 ms` | `1.63 ms` | `1.76 ms` | `416.5 M bars/s` |
+| Backtest: `MA Crossover` (`500k` bars) | `4.99 ms` | `4.76 ms` | `5.72 ms` | `5.92 ms` | `105.1 M bars/s` |
+| Backtest: `RSI Reversion` (`500k` bars) | `5.33 ms` | `5.12 ms` | `6.36 ms` | `7.15 ms` | `97.6 M bars/s` |
+| Backtest: `Bollinger Breakout` (`500k` bars) | `5.38 ms` | `5.07 ms` | `6.59 ms` | `7.08 ms` | `98.7 M bars/s` |
+| **2D Grid Search `20×20` (`100k` bars)** | **`335.56 ms`** | **`38.68 ms`** | **`52.69 ms`** | **`52.69 ms`** | **`868.7 M bars/s` (`8.68×`)** |
 
 ## Build & Run (Native C++20)
 

@@ -1,10 +1,29 @@
 #pragma once
 
+#include <cstdint>
+#include <span>
+
 #include "chronotape/strategy.hpp"
 #include "chronotape/time_series.hpp"
 #include "chronotape/types.hpp"
 
 namespace chronotape {
+
+/// Controls how much auxiliary output `runBacktestFromSignals` computes.
+/// Grid search sweeps use `FastReturn` / `MetricsOnly` to skip unused per-bar work
+/// while preserving identical numerical results for the selected metric.
+enum class BacktestDetail : uint8_t {
+    Full = 0,        // Trades, optional equity curve, drawdown, win rate, PF, Sharpe
+    MetricsOnly = 1, // Skips trade vector & equity curve; computes all PerformanceMetrics
+    FastReturn = 2   // Skips trade vector, equity curve, drawdown & Sharpe (Return + PF + WinRate)
+};
+
+/// Executes a deterministic long-only backtest using pre-generated signals (`signals.size() == series.size()`).
+/// Assumes `config` has already been validated when called from internal hot paths, but still guards invalid inputs.
+void runBacktestFromSignals(const TimeSeries& series, const StrategyConfig& config,
+                            std::span<const Signal> signals, BacktestResult& out,
+                            bool record_equity_curve = true,
+                            BacktestDetail detail = BacktestDetail::Full);
 
 /// Runs a deterministic long-only backtest with strict look-ahead bias prevention:
 /// - Signals generated at bar `i` close execute at bar `i + 1` open.
