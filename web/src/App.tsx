@@ -1,5 +1,5 @@
 import type { LogicalRange } from 'lightweight-charts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   CsvDropzone,
@@ -7,6 +7,7 @@ import {
   type SampleDatasetOption,
 } from './components/CsvDropzone';
 import { EquityChart, type EquityChartHandle } from './components/EquityChart';
+import { HeatmapCanvas } from './components/HeatmapCanvas';
 import { MetricsBar } from './components/MetricsBar';
 import { PriceChart, type PriceChartHandle } from './components/PriceChart';
 import { StrategyControls } from './components/StrategyControls';
@@ -16,12 +17,21 @@ import {
   DEFAULT_STRATEGY_CONFIG,
   type BacktestResponse,
   type DatasetMeta,
+  type GridSearchResponse,
   type OhlcvColumns,
+  type OptimizationMetric,
   type StrategyConfig,
   type Trade,
 } from './types/engine';
+import {
+  buildGridPreset,
+  type GridAxisMode,
+  type GridResolution,
+} from './utils/gridPresets';
 
 const MAX_DROP_BYTES = 150 * 1024 * 1024;
+
+type MainView = 'chart' | 'heatmap';
 
 function strategySummary(cfg: StrategyConfig): string {
   switch (cfg.type) {
@@ -45,6 +55,7 @@ export default function App() {
   const [engineVersion, setEngineVersion] = useState<string>('');
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mainView, setMainView] = useState<MainView>('chart');
   const [activeDatasetId, setActiveDatasetId] = useState<string>(SAMPLE_DATASETS[0].id);
   const [datasetLabel, setDatasetLabel] = useState<string>(SAMPLE_DATASETS[0].label);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -58,6 +69,15 @@ export default function App() {
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [selectedTradeIdx, setSelectedTradeIdx] = useState<number | null>(null);
 
+  // 2D Grid Search Heatmap state
+  const [gridMetric, setGridMetric] = useState<OptimizationMetric>('netReturnPct');
+  const [gridAxisMode, setGridAxisMode] = useState<GridAxisMode>('strategy');
+  const [gridResolution, setGridResolution] = useState<GridResolution>(20);
+  const [gridResult, setGridResult] = useState<GridSearchResponse | null>(null);
+  const [isGridRunning, setIsGridRunning] = useState(false);
+  const [gridError, setGridError] = useState<string | null>(null);
+  const [datasetVersion, setDatasetVersion] = useState(0);
+
   const clientRef = useRef<WasmEngineClient | null>(null);
   const strategyConfigRef = useRef<StrategyConfig>(strategyConfig);
   strategyConfigRef.current = strategyConfig;
@@ -67,10 +87,16 @@ export default function App() {
   const backtestInFlightRef = useRef(false);
   const queuedConfigRef = useRef<StrategyConfig | null>(null);
   const loadSeqRef = useRef(0);
+  const gridSeqRef = useRef(0);
   const dragDepthRef = useRef(0);
 
   const priceChartRef = useRef<PriceChartHandle | null>(null);
   const equityChartRef = useRef<EquityChartHandle | null>(null);
+
+  const gridPreset = useMemo(
+    () => buildGridPreset(strategyConfig.type, gridAxisMode, gridResolution),
+    [strategyConfig.type, gridAxisMode, gridResolution]
+  );
 
   const runCoalescedBacktest = useCallback(async (config: StrategyConfig) => {
     const client = clientRef.current;
@@ -109,6 +135,44 @@ export default function App() {
     }
   }, []);
 
+  const runGridSweep = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+
+    const seq = ++gridSeqRef.current;
+    setIsGridRunning(true);
+    setGridError(null);
+
+    try {
+      const res = await client.runGridSearch({
+        baseConfig: strategyConfigRef.current,
+        xParam: gridPreset.xParam,
+        xValues: gridPreset.xValues,
+        yParam: gridPreset.yParam,
+        yValues: gridPreset.yValues,
+        metric: gridMetric,
+      });
+      if (seq === gridSeqRef.current) {
+        setGridResult(res);
+      }
+    } catch (err) {
+      if (seq === gridSeqRef.current) {
+        setGridError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (seq === gridSeqRef.current) {
+        setIsGridRunning(false);
+      }
+    }
+  }, [gridPreset, gridMetric]);
+
+  // Automatically sweep whenever Heatmap view is active and axes/metric/strategy-type/dataset change.
+  useEffect(() => {
+    if (status === 'ready' && mainView === 'heatmap' && datasetVersion > 0) {
+      void runGridSweep();
+    }
+  }, [status, mainView, datasetVersion, runGridSweep]);
+
   const loadCsvIntoEngine = useCallback(
     async (id: string, label: string, csvText: string) => {
       const client = clientRef.current;
@@ -127,6 +191,8 @@ export default function App() {
         setMeta(loaded.meta);
         setOhlcv(loaded.ohlcv);
         setSelectedTradeIdx(null);
+        setGridResult(null);
+        setDatasetVersion((v) => v + 1);
 
         await runCoalescedBacktest(strategyConfigRef.current);
       } catch (err) {
@@ -192,6 +258,7 @@ export default function App() {
         if (cancelled) return;
         setMeta(loaded.meta);
         setOhlcv(loaded.ohlcv);
+        setDatasetVersion(1);
 
         const bt = await client.runBacktest(DEFAULT_STRATEGY_CONFIG);
         if (cancelled) return;
@@ -301,13 +368,19 @@ export default function App() {
     }
   }, []);
 
-  const handleSelectTrade = useCallback((tradeIndex: number, trade: Trade) => {
-    setSelectedTradeIdx(tradeIndex);
-    const range = priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
-    if (range) {
-      equityChartRef.current?.setVisibleLogicalRange(range);
-    }
-  }, []);
+  const handleSelectTrade = useCallback(
+    (tradeIndex: number, trade: Trade) => {
+      setSelectedTradeIdx(tradeIndex);
+      if (mainView !== 'chart') {
+        setMainView('chart');
+      }
+      const range = priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
+      if (range) {
+        equityChartRef.current?.setVisibleLogicalRange(range);
+      }
+    },
+    [mainView]
+  );
 
   const handleResetSelection = useCallback(() => {
     setSelectedTradeIdx(null);
@@ -349,37 +422,65 @@ export default function App() {
           <span className="h-4 w-px bg-[#1e222b]" />
 
           {status === 'ready' && (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`border px-2 py-0.5 font-mono text-[10px] tracking-wider transition-colors ${
-                sidebarOpen
-                  ? 'border-amber-500/50 bg-amber-500/12 text-amber-300'
-                  : 'border-[#1e222b] bg-[#090a0d] text-[#8b93a6] hover:border-[#2c3240] hover:text-[#e5e7eb]'
-              }`}
-              title="Toggle strategy controls panel"
-            >
-              {sidebarOpen ? '◀ CTRL' : '▶ CTRL'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((prev) => !prev)}
+                className={`border px-2 py-0.5 font-mono text-[10px] tracking-wider transition-colors ${
+                  sidebarOpen
+                    ? 'border-amber-500/50 bg-amber-500/12 text-amber-300'
+                    : 'border-[#1e222b] bg-[#090a0d] text-[#8b93a6] hover:border-[#2c3240] hover:text-[#e5e7eb]'
+                }`}
+                title="Toggle strategy controls panel"
+              >
+                {sidebarOpen ? '◀ CTRL' : '▶ CTRL'}
+              </button>
+
+              {/* Primary Workspace View Switch: Chart vs 2D Heatmap */}
+              <div className="flex items-center border border-[#1e222b] bg-[#090a0d] font-mono text-[10px] tracking-wider">
+                <button
+                  type="button"
+                  onClick={() => setMainView('chart')}
+                  className={`px-2.5 py-0.5 transition-colors ${
+                    mainView === 'chart'
+                      ? 'bg-amber-500/15 font-semibold text-amber-300'
+                      : 'text-[#8b93a6] hover:text-[#e5e7eb]'
+                  }`}
+                >
+                  CHART
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMainView('heatmap')}
+                  className={`border-l border-[#1e222b] px-2.5 py-0.5 transition-colors ${
+                    mainView === 'heatmap'
+                      ? 'bg-amber-500/15 font-semibold text-amber-300'
+                      : 'text-[#8b93a6] hover:text-[#e5e7eb]'
+                  }`}
+                >
+                  HEATMAP
+                </button>
+              </div>
+            </>
           )}
 
-          <div className="flex items-center gap-2 font-mono text-[11px] text-[#8b93a6]">
+          <div className="hidden items-center gap-2 font-mono text-[11px] text-[#8b93a6] sm:flex">
             <span className="text-[#e5e7eb]">{datasetLabel}</span>
             {meta && (
               <>
                 <span className="text-[#555d70]">·</span>
                 <span>{meta.barCount.toLocaleString('en-US')} bars</span>
-                <span className="hidden text-[#555d70] sm:inline">·</span>
-                <span className="hidden sm:inline">
+                <span className="hidden text-[#555d70] lg:inline">·</span>
+                <span className="hidden lg:inline">
                   {(meta.memoryBytes / 1024).toFixed(1)} KB SoA
                 </span>
               </>
             )}
           </div>
 
-          <span className="hidden h-4 w-px bg-[#1e222b] md:inline-block" />
+          <span className="hidden h-4 w-px bg-[#1e222b] xl:inline-block" />
 
-          <span className="hidden border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 md:inline-block">
+          <span className="hidden border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 font-mono text-[10px] tracking-wider text-amber-400 xl:inline-block">
             {strategySummary(strategyConfig)}
           </span>
         </div>
@@ -415,7 +516,7 @@ export default function App() {
         />
       )}
 
-      {/* Main Terminal Body: Collapsible Left Rail + Chart & Ledger Workspace */}
+      {/* Main Terminal Body: Collapsible Left Rail + Chart/Heatmap & Ledger Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {status === 'ready' && sidebarOpen && (
           <aside className="flex w-[264px] shrink-0 flex-col border-r border-[#1e222b] bg-[#101217]">
@@ -449,17 +550,36 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* Primary Candlestick Chart Pane */}
-              <section className="min-h-0 flex-[3] border-b border-[#1e222b]">
-                <PriceChart
-                  ref={priceChartRef}
-                  ohlcv={ohlcv}
-                  strategyConfig={strategyConfig}
-                  overlays={result?.overlays ?? null}
-                  trades={trades}
-                  datasetLabel={datasetLabel}
-                  onVisibleLogicalRangeChange={handlePriceRangeChange}
-                />
+              {/* Primary Workspace Pane: PriceChart (kept mounted for instant toggle) & HeatmapCanvas */}
+              <section className="relative min-h-0 flex-[3] border-b border-[#1e222b]">
+                <div className={mainView === 'chart' ? 'h-full w-full' : 'hidden'}>
+                  <PriceChart
+                    ref={priceChartRef}
+                    ohlcv={ohlcv}
+                    strategyConfig={strategyConfig}
+                    overlays={result?.overlays ?? null}
+                    trades={trades}
+                    datasetLabel={datasetLabel}
+                    onVisibleLogicalRangeChange={handlePriceRangeChange}
+                  />
+                </div>
+                {mainView === 'heatmap' && (
+                  <HeatmapCanvas
+                    preset={gridPreset}
+                    result={gridResult}
+                    strategyConfig={strategyConfig}
+                    metric={gridMetric}
+                    axisMode={gridAxisMode}
+                    resolution={gridResolution}
+                    isRunning={isGridRunning}
+                    error={gridError}
+                    onChangeMetric={setGridMetric}
+                    onChangeAxisMode={setGridAxisMode}
+                    onChangeResolution={setGridResolution}
+                    onRunSweep={() => void runGridSweep()}
+                    onApplyConfig={handleStrategyConfigChange}
+                  />
+                )}
               </section>
 
               {/* Bottom Split: Equity & Drawdown (7 cols) + Trade Ledger (5 cols) */}
