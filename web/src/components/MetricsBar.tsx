@@ -15,6 +15,12 @@ function formatMoney(val: number): string {
   })}`;
 }
 
+function formatLatency(ms: number): string {
+  if (ms < 0.05) return '< 0.1 ms';
+  if (ms >= 100) return `${ms.toFixed(1)} ms`;
+  return `${ms.toFixed(2)} ms`;
+}
+
 export function MetricsBar({
   metrics,
   initialCapital,
@@ -143,13 +149,13 @@ export function MetricsBar({
         label={engineMode === 'wasm' ? 'WASM LATENCY' : 'PURE JS LATENCY'}
         tooltip={
           engineMode === 'wasm'
-            ? 'Wall-clock compute time spent inside the C++20 WebAssembly backtest loop (excluding browser rendering).'
-            : 'Wall-clock compute time spent inside the Pure JavaScript reference backtest loop (identical algorithm, <= 1e-6 parity).'
+            ? 'Wall-clock compute time inside C++20 WebAssembly (sub-0.1ms runs fall below browser performance.now() granularity; try 100K BENCH to compare against Pure JS).'
+            : 'Wall-clock compute time inside the Pure JavaScript reference engine (identical math, <= 1e-6 parity).'
         }
-        value={metrics ? `${metrics.computeTimeMs.toFixed(3)} ms` : '—'}
+        value={metrics ? formatLatency(metrics.computeTimeMs) : '—'}
         sub={
           meta
-            ? `Parse ${meta.parseTimeMs.toFixed(2)} ms · ${meta.barCount.toLocaleString('en-US')} bars`
+            ? `Parse ${meta.parseTimeMs.toFixed(1)} ms · ${meta.barCount.toLocaleString('en-US')} bars`
             : engineMode === 'wasm'
               ? 'C++20 WASM'
               : 'Pure JS'
@@ -160,6 +166,11 @@ export function MetricsBar({
             : engineMode === 'wasm'
               ? 'text-amber-400'
               : 'text-sky-400'
+        }
+        highlightClass={
+          engineMode === 'wasm'
+            ? 'bg-[#12141b] shadow-[inset_0_2px_0_0_rgba(245,158,11,0.65)]'
+            : 'bg-[#10151d] shadow-[inset_0_2px_0_0_rgba(56,189,248,0.65)]'
         }
       />
     </section>
@@ -172,11 +183,12 @@ interface KpiCellProps {
   value: string;
   sub: string;
   valueClass: string;
+  highlightClass?: string;
 }
 
-function KpiCell({ label, tooltip, value, sub, valueClass }: KpiCellProps) {
+function KpiCell({ label, tooltip, value, sub, valueClass, highlightClass = '' }: KpiCellProps) {
   return (
-    <div className="flex flex-col justify-between px-3 py-2" title={tooltip}>
+    <div className={`flex flex-col justify-between px-3 py-2 ${highlightClass}`} title={tooltip}>
       <div className="flex items-center justify-between gap-1">
         <span className="font-mono text-[10px] tracking-[0.1em] text-[#9aa3b5]">{label}</span>
         <span

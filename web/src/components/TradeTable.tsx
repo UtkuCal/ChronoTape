@@ -28,6 +28,19 @@ function formatShortUtc(unixSeconds: number): string {
   return `${mm}-${dd} ${hh}:${min}`;
 }
 
+function exitReasonShort(reason: ExitReason): string {
+  switch (reason) {
+    case 0:
+      return 'SIG';
+    case 1:
+      return 'SL';
+    case 2:
+      return 'TP';
+    case 3:
+      return 'EOD';
+  }
+}
+
 function exitReasonStyle(reason: ExitReason): string {
   switch (reason) {
     case 0:
@@ -105,13 +118,13 @@ export function TradeTable({
         <table className="w-full border-collapse text-left font-mono text-[11px]">
           <thead className="sticky top-0 z-10 border-b border-[#1e222b] bg-[#151820] text-[10px] uppercase tracking-wider text-[#8b93a6]">
             <tr>
-              <th className="px-2.5 py-1.5 font-medium">#</th>
-              <th className="px-2.5 py-1.5 font-medium">Entry</th>
-              <th className="px-2.5 py-1.5 font-medium">Exit</th>
-              <th className="px-2.5 py-1.5 text-right font-medium">Bars</th>
-              <th className="px-2.5 py-1.5 text-right font-medium">PnL</th>
-              <th className="px-2.5 py-1.5 text-right font-medium">Ret</th>
-              <th className="px-2.5 py-1.5 font-medium">Exit Type</th>
+              <th className="px-2 py-1.5 font-medium">#</th>
+              <th className="px-2 py-1.5 font-medium">Entry</th>
+              <th className="px-2 py-1.5 font-medium">Exit</th>
+              <th className="px-2 py-1.5 text-right font-medium">Bars</th>
+              <th className="px-2 py-1.5 text-right font-medium">PnL</th>
+              <th className="px-2 py-1.5 text-right font-medium">Ret</th>
+              <th className="px-2 py-1.5 text-right font-medium">Type</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#1a1e27]">
@@ -131,22 +144,22 @@ export function TradeTable({
                       : 'hover:bg-[#151820]'
                   }`}
                 >
-                  <td className="px-2.5 py-1 text-[#737c91]">{index + 1}</td>
-                  <td className="whitespace-nowrap px-2.5 py-1">
+                  <td className="px-2 py-1 text-[#737c91]">{index + 1}</td>
+                  <td className="whitespace-nowrap px-2 py-1">
                     <div className="text-[#e5e7eb]">{formatUsd(trade.entryPrice)}</div>
                     <div className="text-[10px] text-[#737c91]">
                       {entryTs !== undefined ? formatShortUtc(entryTs) : `#${trade.entryIndex}`}
                     </div>
                   </td>
-                  <td className="whitespace-nowrap px-2.5 py-1">
+                  <td className="whitespace-nowrap px-2 py-1">
                     <div className="text-[#e5e7eb]">{formatUsd(trade.exitPrice)}</div>
                     <div className="text-[10px] text-[#737c91]">
                       {exitTs !== undefined ? formatShortUtc(exitTs) : `#${trade.exitIndex}`}
                     </div>
                   </td>
-                  <td className="px-2.5 py-1 text-right text-[#9aa3b5]">{barsHeld}</td>
+                  <td className="px-2 py-1 text-right text-[#9aa3b5]">{barsHeld}</td>
                   <td
-                    className={`whitespace-nowrap px-2.5 py-1 text-right ${
+                    className={`whitespace-nowrap px-2 py-1 text-right ${
                       trade.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
@@ -154,18 +167,20 @@ export function TradeTable({
                     {formatUsd(Math.abs(trade.pnl))}
                   </td>
                   <td
-                    className={`whitespace-nowrap px-2.5 py-1 text-right ${
+                    className={`whitespace-nowrap px-2 py-1 text-right ${
                       trade.returnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
                     {trade.returnPct >= 0 ? '+' : ''}
                     {trade.returnPct.toFixed(2)}%
                   </td>
-                  <td className="px-2.5 py-1">
+                  <td className="whitespace-nowrap px-2 py-1 text-right">
                     <span
+                      title={exitReasonLabel(trade.exitReason)}
                       className={`inline-block border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${exitReasonStyle(trade.exitReason)}`}
                     >
-                      {exitReasonLabel(trade.exitReason)}
+                      <span className="hidden 2xl:inline">{exitReasonLabel(trade.exitReason)}</span>
+                      <span className="2xl:hidden">{exitReasonShort(trade.exitReason)}</span>
                     </span>
                   </td>
                 </tr>

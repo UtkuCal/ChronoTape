@@ -271,6 +271,9 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         fontSize: 11,
         attributionLogo: false,
       },
+      localization: {
+        locale: 'en-US',
+      },
       grid: {
         vertLines: { color: '#141720' },
         horzLines: { color: '#141720' },
@@ -301,7 +304,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         borderColor: '#1e222b',
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 8,
+        rightOffset: 2,
         barSpacing: 7,
         minBarSpacing: 0.25,
       },
@@ -528,7 +531,16 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       volumeSeries.setData(targetCount === n ? fullVolumes : fullVolumes.slice(0, targetCount));
       renderedBarCountRef.current = targetCount;
       if (targetCount === n) {
-        chartRef.current?.timeScale().fitContent();
+        requestAnimationFrame(() => {
+          const ch = chartRef.current;
+          if (!ch) return;
+          isExternalSyncRef.current = true;
+          try {
+            ch.timeScale().fitContent();
+          } finally {
+            isExternalSyncRef.current = false;
+          }
+        });
       }
     }
   }, [ohlcv, visibleCount]);
@@ -816,15 +828,19 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
 
   return (
     <div className="relative flex h-full w-full flex-col bg-[#090a0d]">
-      {/* Chart Sub-header & Crosshair Telemetry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e222b] bg-[#101217] px-3 py-1.5 text-[11px] font-mono">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="font-semibold tracking-wider text-amber-400">{datasetLabel}</span>
+      {/* Chart Sub-header & Crosshair Telemetry Bar (single-row on 1280px+) */}
+      <div className="flex flex-nowrap items-center justify-between gap-2 border-b border-[#1e222b] bg-[#101217] px-3 py-1.5 text-[11px] font-mono">
+        <div className="flex min-w-0 flex-1 items-center gap-x-2.5 overflow-hidden whitespace-nowrap">
+          <span className="shrink-0 font-semibold tracking-wider text-amber-400">
+            {datasetLabel}
+          </span>
 
           {activeReadout ? (
             <>
-              <span className="text-[#737c91]">{formatUtcTimestamp(activeReadout.time)}</span>
-              <div className="flex items-center gap-2 text-[#8b93a6]">
+              <span className="hidden shrink-0 text-[#737c91] xl:inline">
+                {formatUtcTimestamp(activeReadout.time)}
+              </span>
+              <div className="flex shrink-0 items-center gap-2 text-[#8b93a6]">
                 <span>
                   O <span className="text-[#e5e7eb]">{formatPrice(activeReadout.open)}</span>
                 </span>
@@ -852,15 +868,15 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
                   ({activeReadout.changePct >= 0 ? '+' : ''}
                   {activeReadout.changePct.toFixed(2)}%)
                 </span>
-                <span>
+                <span className="hidden 2xl:inline">
                   V <span className="text-[#e5e7eb]">{formatVolume(activeReadout.volume)}</span>
                 </span>
               </div>
 
               {indicatorReadout && (
-                <div className="flex items-center gap-2.5 border-l border-[#1e222b] pl-3">
+                <div className="hidden min-w-0 items-center gap-2 truncate border-l border-[#1e222b] pl-2.5 lg:flex">
                   {indicatorReadout.map((item) => (
-                    <span key={item.label} className="text-[#8b93a6]">
+                    <span key={item.label} className="shrink-0 text-[#8b93a6]">
                       {item.label}{' '}
                       <span className={item.color}>
                         {strategyConfig.type === 'rsi_reversion'
@@ -880,7 +896,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         </div>
 
         {/* Chart View Controls */}
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => setShowIndicators((prev) => !prev)}

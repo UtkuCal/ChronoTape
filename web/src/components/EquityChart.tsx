@@ -159,6 +159,9 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
         fontSize: 10,
         attributionLogo: false,
       },
+      localization: {
+        locale: 'en-US',
+      },
       grid: {
         vertLines: { color: '#141720' },
         horzLines: { color: '#141720' },
@@ -191,14 +194,14 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
         borderColor: '#1e222b',
         scaleMargins: {
           top: 0.65,
-          bottom: 0.05,
+          bottom: 0.12,
         },
       },
       timeScale: {
         borderColor: '#1e222b',
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 8,
+        rightOffset: 2,
         barSpacing: 7,
         minBarSpacing: 0.25,
       },
@@ -327,7 +330,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
       leftPriceScale: {
         visible: showDd,
         scaleMargins:
-          viewMode === 'both' ? { top: 0.68, bottom: 0.05 } : { top: 0.08, bottom: 0.12 },
+          viewMode === 'both' ? { top: 0.66, bottom: 0.12 } : { top: 0.08, bottom: 0.14 },
       },
     });
   }, [viewMode]);
@@ -435,7 +438,16 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
       ddSeries.setData(targetCount === n ? ddData : ddData.slice(0, targetCount));
       renderedCountRef.current = targetCount;
       if (targetCount === n) {
-        chartRef.current?.timeScale().fitContent();
+        requestAnimationFrame(() => {
+          const ch = chartRef.current;
+          if (!ch) return;
+          isExternalSyncRef.current = true;
+          try {
+            ch.timeScale().fitContent();
+          } finally {
+            isExternalSyncRef.current = false;
+          }
+        });
       }
     }
   }, [timestamps, equityCurve, initialCapital, visibleCount]);

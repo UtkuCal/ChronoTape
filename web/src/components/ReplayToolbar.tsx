@@ -164,7 +164,7 @@ export function ReplayToolbar({
         </span>
       </div>
 
-      {/* Right Current Bar Timestamp & Equity Readout */}
+      {/* Right Current Bar Timestamp, Equity Readout & Subtle Shortcuts */}
       <div className="hidden shrink-0 items-center gap-3 border-l border-[#1e222b] pl-3 lg:flex">
         {currentTimestamp !== null && (
           <span className="text-[#8b93a6]">{formatReplayUtc(currentTimestamp)} UTC</span>
@@ -181,6 +181,9 @@ export function ReplayToolbar({
             </span>
           </span>
         )}
+        <span className="hidden border-l border-[#1e222b] pl-3 text-[9px] tracking-wider text-[#636c80] xl:inline">
+          Space Play · H Heatmap · E WASM/JS · ? Guide
+        </span>
       </div>
     </footer>
   );

@@ -72,8 +72,8 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       {/* Strategy Selector */}
-      <div className="border-b border-[#1e222b] p-3">
-        <div className="mb-2 flex items-center justify-between font-mono text-[10px] tracking-[0.12em] text-[#8b93a6]">
+      <div className="border-b border-[#1e222b] p-2.5">
+        <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] tracking-[0.12em] text-[#8b93a6]">
           <span>STRATEGY</span>
           <button
             type="button"
@@ -111,7 +111,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
       </div>
 
       {/* Strategy Signal Parameters */}
-      <div className="space-y-3 border-b border-[#1e222b] p-3">
+      <div className="space-y-2 border-b border-[#1e222b] p-2.5">
         <div className="font-mono text-[10px] tracking-[0.12em] text-[#8b93a6]">
           SIGNAL PARAMETERS
         </div>
@@ -210,7 +210,7 @@ export function StrategyControls({ config, disabled = false, onChange }: Strateg
       </div>
 
       {/* Risk & Execution Controls */}
-      <div className="space-y-3 p-3">
+      <div className="space-y-2 p-2.5">
         <div className="font-mono text-[10px] tracking-[0.12em] text-[#8b93a6]">
           RISK &amp; EXECUTION
         </div>
@@ -310,7 +310,7 @@ function SliderRow({
 }: SliderRowProps) {
   return (
     <div title={tooltip}>
-      <div className="mb-1 flex items-center justify-between font-mono text-[10px]">
+      <div className="mb-0.5 flex items-center justify-between font-mono text-[10px]">
         <span className="cursor-help tracking-wider text-[#9aa3b5]">{label}</span>
         <span className={`font-semibold ${valueAccent}`}>{valueDisplay}</span>
       </div>

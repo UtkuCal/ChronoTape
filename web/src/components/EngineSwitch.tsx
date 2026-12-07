@@ -16,6 +16,7 @@ export interface EngineSwitchProps {
 }
 
 function formatMs(ms: number): string {
+  if (ms < 0.05) return '<0.1ms';
   if (ms >= 100) return `${ms.toFixed(0)}ms`;
   if (ms >= 10) return `${ms.toFixed(1)}ms`;
   return `${ms.toFixed(2)}ms`;
