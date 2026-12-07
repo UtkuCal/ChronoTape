@@ -24,6 +24,7 @@ import {
   type GridSearchResponse,
   type OhlcvColumns,
   type OptimizationMetric,
+  type PerformanceMetrics,
   type StrategyConfig,
   type StrategyType,
   type Trade,
@@ -79,7 +80,6 @@ function formatFileLabel(fileName: string): string {
 export default function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
-  const [engineVersion, setEngineVersion] = useState<string>('');
   const [engineMode, setEngineMode] = useState<EngineMode>('wasm');
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -275,7 +275,14 @@ export default function App() {
         resetLatencyComparison();
         setDatasetVersion((v) => v + 1);
 
-        await runCoalescedBacktest(strategyConfigRef.current, engineModeRef.current);
+        let runConfig = strategyConfigRef.current;
+        if (id === 'golden_fixture' && runConfig.type === 'ma_crossover' && runConfig.slowPeriod >= 40) {
+          runConfig = { ...runConfig, fastPeriod: 5, slowPeriod: 15 };
+          strategyConfigRef.current = runConfig;
+          setStrategyConfig(runConfig);
+        }
+
+        await runCoalescedBacktest(runConfig, engineModeRef.current);
       } catch (err) {
         if (seq === loadSeqRef.current) {
           setCsvError(err instanceof Error ? err.message : String(err));
@@ -337,9 +344,8 @@ export default function App() {
 
     async function bootstrap() {
       try {
-        const { version } = await client.init();
+        await client.init();
         if (cancelled) return;
-        setEngineVersion(version);
 
         const initial = SAMPLE_DATASETS[0];
         const resp = await fetch(initial.url);
@@ -675,6 +681,85 @@ export default function App() {
     return trades.filter((tr) => tr.exitIndex < effectiveVisibleCount);
   }, [trades, isReplayActive, effectiveVisibleCount]);
 
+  // Compute live mark-to-market KPIs up to the Replay cursor so top cards stay in sync with charts & ledger.
+  const displayMetrics: PerformanceMetrics | null = useMemo(() => {
+    if (!metrics) return null;
+    if (!isReplayActive || !result || result.equityCurve.length === 0) return metrics;
+
+    const n = Math.min(effectiveVisibleCount, result.equityCurve.length);
+    if (n === 0) return metrics;
+
+    const eqCurve = result.equityCurve;
+    const cap = strategyConfig.initialCapital;
+    let peak = Math.max(cap, eqCurve[0]);
+    let maxDd = 0;
+    let prevEq = cap;
+    let retCount = 0;
+    let retMean = 0;
+    let retM2 = 0;
+
+    for (let i = 0; i < n; i++) {
+      const eq = eqCurve[i];
+      if (eq > peak) {
+        peak = eq;
+      } else if (peak > 0) {
+        const dd = (peak - eq) / peak;
+        if (dd > maxDd) maxDd = dd;
+      }
+      if (i > 0 && prevEq > 0) {
+        const barRet = (eq - prevEq) / prevEq;
+        retCount++;
+        const delta = barRet - retMean;
+        retMean += delta / retCount;
+        retM2 += delta * (barRet - retMean);
+      }
+      prevEq = eq;
+    }
+
+    const finalEquity = eqCurve[n - 1];
+    const netReturnPct = cap > 0 ? ((finalEquity - cap) / cap) * 100 : 0;
+
+    let wins = 0;
+    let grossProfit = 0;
+    let grossLoss = 0;
+    for (let i = 0; i < visibleTrades.length; i++) {
+      const pnl = visibleTrades[i].pnl;
+      if (pnl > 0) {
+        wins++;
+        grossProfit += pnl;
+      } else if (pnl < 0) {
+        grossLoss += -pnl;
+      }
+    }
+
+    const totalTrades = visibleTrades.length;
+    const winRatePct = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
+    const profitFactor =
+      grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 999.99 : 0;
+
+    let sharpeRatio = 0;
+    if (retCount >= 2 && ohlcv && ohlcv.timestamps.length >= 2) {
+      const variance = retM2 / (retCount - 1);
+      if (variance > 1e-24) {
+        const ts = ohlcv.timestamps;
+        const avgDt = (ts[ts.length - 1] - ts[0]) / (ts.length - 1);
+        const periodsPerYear = avgDt > 0 ? (365.25 * 24 * 3600) / avgDt : 252;
+        sharpeRatio = (retMean / Math.sqrt(variance)) * Math.sqrt(periodsPerYear);
+      }
+    }
+
+    return {
+      finalEquity,
+      netReturnPct,
+      maxDrawdownPct: maxDd * 100,
+      sharpeRatio,
+      winRatePct,
+      profitFactor,
+      totalTrades,
+      computeTimeMs: metrics.computeTimeMs,
+    };
+  }, [metrics, isReplayActive, result, effectiveVisibleCount, strategyConfig.initialCapital, visibleTrades, ohlcv]);
+
   const currentBarIdx = Math.max(0, effectiveVisibleCount - 1);
   const currentTimestamp =
     ohlcv && currentBarIdx < ohlcv.timestamps.length ? ohlcv.timestamps[currentBarIdx] : null;
@@ -782,7 +867,6 @@ export default function App() {
             <>
               <EngineSwitch
                 mode={engineMode}
-                wasmVersion={engineVersion}
                 disabled={isLoadingData}
                 history={latencyHistory}
                 lastWasmMs={lastWasmMs}
@@ -816,11 +900,12 @@ export default function App() {
       {/* KPI Telemetry Ribbon */}
       {status === 'ready' && (
         <MetricsBar
-          metrics={metrics}
+          metrics={displayMetrics}
           initialCapital={strategyConfig.initialCapital}
-          trades={trades}
+          trades={visibleTrades}
           meta={meta}
           engineMode={engineMode}
+          isReplayActive={isReplayActive}
         />
       )}
 

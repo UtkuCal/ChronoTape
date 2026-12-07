@@ -288,22 +288,27 @@ export function HeatmapCanvas({
     ctx.textAlign = 'center';
     ctx.fillText(preset.xLabel, PAD_LEFT + plotW / 2, PAD_TOP + plotH + 24);
 
-    // Draw Y-axis tick labels with minimum vertical spacing so top/hovered ticks never collide.
+    // Draw Y-axis tick labels guaranteeing the top row renders cleanly without crowding neighbors.
     ctx.font = "10px 'JetBrains Mono', Consolas, monospace";
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     const yLabelEvery = Math.max(1, Math.ceil(18 / cellH));
     const hoveredCy =
       hovered !== null ? PAD_TOP + (rows - 1 - hovered.row + 0.5) * cellH : Number.NaN;
+    const topCy = PAD_TOP + 0.5 * cellH;
     let lastDrawnCy = Number.POSITIVE_INFINITY;
 
     for (let r = 0; r < rows; r++) {
       const isHoveredRow = hovered?.row === r;
+      const isTopRow = r === rows - 1;
       const cy = PAD_TOP + (rows - 1 - r + 0.5) * cellH;
       if (!isHoveredRow) {
-        const isRegularTick = r % yLabelEvery === 0 || r === rows - 1;
-        if (!isRegularTick) continue;
-        if (Math.abs(cy - lastDrawnCy) < 14) continue;
+        if (!isTopRow) {
+          if (r % yLabelEvery !== 0) continue;
+          if (Math.abs(cy - lastDrawnCy) < 14) continue;
+          // Reserve vertical clearance so the top-most tick (e.g. 40.0% / 183) always renders cleanly.
+          if (Math.abs(cy - topCy) < 14) continue;
+        }
         if (Number.isFinite(hoveredCy) && Math.abs(cy - hoveredCy) < 14) continue;
       }
       ctx.fillStyle = isHoveredRow ? '#fbbf24' : '#8b93a6';

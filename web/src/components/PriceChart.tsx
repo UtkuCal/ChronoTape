@@ -167,7 +167,12 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     high: number;
     show: boolean;
   } | null>(null);
-  const lastMarkerSigRef = useRef('');
+  const prevMarkerSourceRef = useRef<{
+    ohlcv: OhlcvColumns | null;
+    trades: Trade[];
+    showMarkers: boolean;
+    markerCount: number;
+  } | null>(null);
   const isExternalSyncRef = useRef(false);
   const onRangeChangeRef = useRef(onVisibleLogicalRangeChange);
   onRangeChangeRef.current = onVisibleLogicalRangeChange;
@@ -306,7 +311,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         secondsVisible: false,
         rightOffset: 2,
         barSpacing: 7,
-        minBarSpacing: 0.25,
+        minBarSpacing: 0.01,
       },
       handleScroll: {
         mouseWheel: true,
@@ -454,7 +459,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       renderedBarCountRef.current = 0;
       prevOverlayDepsRef.current = null;
       renderedOverlayCountRef.current = 0;
-      lastMarkerSigRef.current = '';
+      prevMarkerSourceRef.current = null;
     };
   }, [readoutFromIndex]);
 
@@ -713,14 +718,15 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     visibleCount,
   ]);
 
-  // Update BUY / SELL trade markers (filtered to visibleCount during Replay, skip no-op updates).
+  // Update BUY / SELL / SL / TP trade markers (always re-syncs when `trades` ref changes; skips no-op Replay ticks).
   useEffect(() => {
     const plugin = markersPluginRef.current;
     if (!plugin) return;
 
     if (!showMarkers || !ohlcv || ohlcv.timestamps.length === 0 || trades.length === 0) {
-      if (lastMarkerSigRef.current !== 'empty') {
-        lastMarkerSigRef.current = 'empty';
+      const prev = prevMarkerSourceRef.current;
+      if (!prev || prev.markerCount !== 0 || prev.showMarkers !== showMarkers) {
+        prevMarkerSourceRef.current = { ohlcv, trades, showMarkers, markerCount: 0 };
         plugin.setMarkers([]);
       }
       return;
@@ -762,14 +768,38 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       }
     }
 
-    const lastSort = rawMarkers.length > 0 ? rawMarkers[rawMarkers.length - 1].sortOrder : -1;
-    const sig = `${ohlcv.timestamps[0]}:${trades.length}:${rawMarkers.length}:${lastSort}`;
-    if (sig === lastMarkerSigRef.current) return;
-    lastMarkerSigRef.current = sig;
+    const prev = prevMarkerSourceRef.current;
+    if (
+      prev !== null &&
+      prev.ohlcv === ohlcv &&
+      prev.trades === trades &&
+      prev.showMarkers === showMarkers &&
+      prev.markerCount === rawMarkers.length
+    ) {
+      return;
+    }
+
+    prevMarkerSourceRef.current = {
+      ohlcv,
+      trades,
+      showMarkers,
+      markerCount: rawMarkers.length,
+    };
 
     rawMarkers.sort((a, b) => a.sortOrder - b.sortOrder);
     plugin.setMarkers(rawMarkers.map((item) => item.marker));
   }, [ohlcv, trades, showMarkers, visibleCount]);
+
+  const visibleTradeCount = useMemo(() => {
+    if (!ohlcv || visibleCount === undefined || visibleCount >= ohlcv.timestamps.length) {
+      return trades.length;
+    }
+    let count = 0;
+    for (let i = 0; i < trades.length; i++) {
+      if (trades[i].exitIndex < visibleCount) count++;
+    }
+    return count;
+  }, [ohlcv, trades, visibleCount]);
 
   const activeReadout = useMemo(() => {
     if (hoveredBar) return hoveredBar;
@@ -873,7 +903,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
                 </span>
               </div>
 
-              {indicatorReadout && (
+              {showIndicators && indicatorReadout && (
                 <div className="hidden min-w-0 items-center gap-2 truncate border-l border-[#1e222b] pl-2.5 lg:flex">
                   {indicatorReadout.map((item) => (
                     <span key={item.label} className="shrink-0 text-[#8b93a6]">
@@ -917,7 +947,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
                 : 'border-[#1e222b] bg-[#090a0d] text-[#555d70] hover:text-[#8b93a6]'
             }`}
           >
-            TRADES ({trades.length})
+            TRADES ({visibleTradeCount})
           </button>
           <button
             type="button"

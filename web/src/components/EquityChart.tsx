@@ -185,7 +185,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
         visible: true,
         borderColor: '#1e222b',
         scaleMargins: {
-          top: 0.12,
+          top: 0.18,
           bottom: 0.30,
         },
       },
@@ -203,7 +203,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
         secondsVisible: false,
         rightOffset: 2,
         barSpacing: 7,
-        minBarSpacing: 0.25,
+        minBarSpacing: 0.01,
       },
     });
 
@@ -247,9 +247,26 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
       priceLineVisible: false,
       lastValueVisible: true,
       crosshairMarkerRadius: 3,
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+        const res = original();
+        if (!res || !res.priceRange) return null;
+        const { minValue, maxValue } = res.priceRange;
+        // Prevent duplicate rounded `$10,000` axis ticks when equity is completely flat (e.g. early Replay).
+        if (maxValue - minValue < 10) {
+          const pad = Math.max(250, Math.abs(maxValue) * 0.03);
+          return {
+            ...res,
+            priceRange: {
+              minValue: Math.max(0, minValue - pad),
+              maxValue: maxValue + pad,
+            },
+          };
+        }
+        return res;
+      },
       priceFormat: {
         type: 'custom',
-        minMove: 0.01,
+        minMove: 1,
         formatter: (price: number) =>
           `$${price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
       },
@@ -325,7 +342,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
       rightPriceScale: {
         visible: showEq,
         scaleMargins:
-          viewMode === 'both' ? { top: 0.12, bottom: 0.32 } : { top: 0.12, bottom: 0.10 },
+          viewMode === 'both' ? { top: 0.18, bottom: 0.32 } : { top: 0.16, bottom: 0.10 },
       },
       leftPriceScale: {
         visible: showDd,

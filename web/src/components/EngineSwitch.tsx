@@ -7,7 +7,6 @@ export interface LatencySample {
 
 export interface EngineSwitchProps {
   mode: EngineMode;
-  wasmVersion: string;
   disabled?: boolean;
   history: LatencySample[];
   lastWasmMs: number | null;
@@ -24,7 +23,6 @@ function formatMs(ms: number): string {
 
 export function EngineSwitch({
   mode,
-  wasmVersion,
   disabled = false,
   history,
   lastWasmMs,
@@ -116,7 +114,7 @@ export function EngineSwitch({
           <span
             className={`h-1.5 w-1.5 ${mode === 'wasm' ? 'bg-amber-400' : 'bg-[#363e52]'}`}
           />
-          <span>C++ WASM{wasmVersion ? ` v${wasmVersion}` : ''}</span>
+          <span>C++ WASM</span>
         </button>
         <button
           type="button"
