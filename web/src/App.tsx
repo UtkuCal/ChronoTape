@@ -8,9 +8,11 @@ import {
 } from './components/CsvDropzone';
 import { EngineSwitch, type LatencySample } from './components/EngineSwitch';
 import { EquityChart, type EquityChartHandle } from './components/EquityChart';
+import { GuideModal } from './components/GuideModal';
 import { HeatmapCanvas } from './components/HeatmapCanvas';
 import { MetricsBar } from './components/MetricsBar';
 import { PriceChart, type PriceChartHandle } from './components/PriceChart';
+import { ReplayToolbar, type ReplaySpeed } from './components/ReplayToolbar';
 import { StrategyControls } from './components/StrategyControls';
 import { TradeTable } from './components/TradeTable';
 import { WasmEngineClient } from './engines/wasmClient';
@@ -23,6 +25,7 @@ import {
   type OhlcvColumns,
   type OptimizationMetric,
   type StrategyConfig,
+  type StrategyType,
   type Trade,
 } from './types/engine';
 import {
@@ -48,6 +51,26 @@ function strategySummary(cfg: StrategyConfig): string {
   }
 }
 
+function switchStrategyType(current: StrategyConfig, nextType: StrategyType): StrategyConfig {
+  if (current.type === nextType) return current;
+  const base: StrategyConfig = {
+    ...DEFAULT_STRATEGY_CONFIG,
+    type: nextType,
+    initialCapital: current.initialCapital,
+    commissionRate: current.commissionRate,
+    slippageRate: current.slippageRate,
+    stopLossPct: current.stopLossPct,
+    takeProfitPct: current.takeProfitPct,
+  };
+  if (nextType === 'rsi_reversion') {
+    return { ...base, fastPeriod: 14, thresholdLow: 30, thresholdHigh: 70 };
+  }
+  if (nextType === 'bollinger_breakout') {
+    return { ...base, fastPeriod: 20, bbStdDev: 2.0 };
+  }
+  return { ...base, fastPeriod: 14, slowPeriod: 50 };
+}
+
 function formatFileLabel(fileName: string): string {
   const clean = fileName.replace(/\.csv$/i, '').toUpperCase();
   return clean.length > 20 ? `${clean.slice(0, 19)}…` : clean;
@@ -61,6 +84,7 @@ export default function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mainView, setMainView] = useState<MainView>('chart');
+  const [guideOpen, setGuideOpen] = useState(false);
   const [activeDatasetId, setActiveDatasetId] = useState<string>(SAMPLE_DATASETS[0].id);
   const [datasetLabel, setDatasetLabel] = useState<string>(SAMPLE_DATASETS[0].label);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -73,6 +97,11 @@ export default function App() {
   const [strategyConfig, setStrategyConfig] = useState<StrategyConfig>(DEFAULT_STRATEGY_CONFIG);
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [selectedTradeIdx, setSelectedTradeIdx] = useState<number | null>(null);
+
+  // Market Replay state (`replayCount === null` means full dataset view)
+  const [replayCount, setReplayCount] = useState<number | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(5);
 
   // Live latency telemetry for WASM vs Pure JS comparison
   const [latencyHistory, setLatencyHistory] = useState<LatencySample[]>([]);
@@ -105,6 +134,8 @@ export default function App() {
 
   const priceChartRef = useRef<PriceChartHandle | null>(null);
   const equityChartRef = useRef<EquityChartHandle | null>(null);
+
+  const totalBars = ohlcv?.timestamps.length ?? 0;
 
   const gridPreset = useMemo(
     () => buildGridPreset(strategyConfig.type, gridAxisMode, gridResolution),
@@ -239,6 +270,8 @@ export default function App() {
         setOhlcv(loaded.ohlcv);
         setSelectedTradeIdx(null);
         setGridResult(null);
+        setIsPlaying(false);
+        setReplayCount(null);
         resetLatencyComparison();
         setDatasetVersion((v) => v + 1);
 
@@ -278,7 +311,6 @@ export default function App() {
   const handleGenerateBenchmark = useCallback(() => {
     setIsLoadingData(true);
     setCsvError(null);
-    // Defer generation by a tick so the UI displays LOADING state immediately.
     window.setTimeout(() => {
       try {
         const csvText = generateSyntheticBenchmarkCsv(100_000);
@@ -410,9 +442,46 @@ export default function App() {
     };
   }, [handleLoadCustomCsv]);
 
+  // Frame-rate independent Market Replay animation loop (1x = 4 bars/s .. 100x = 400 bars/s).
+  useEffect(() => {
+    if (!isPlaying || totalBars < 2) return;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let carry = 0;
+    const barsPerSec = replaySpeed * 4;
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      carry += dtSec * barsPerSec;
+
+      if (carry >= 1) {
+        const step = Math.floor(carry);
+        carry -= step;
+        setReplayCount((prev) => {
+          const base = prev ?? Math.min(totalBars, 60);
+          const next = Math.min(totalBars, base + step);
+          if (next >= totalBars) {
+            setIsPlaying(false);
+          }
+          return next;
+        });
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, replaySpeed, totalBars]);
+
   const handleSwitchMainView = useCallback(
     (nextView: MainView) => {
       if (nextView === mainView) return;
+      if (nextView === 'heatmap') {
+        setIsPlaying(false);
+      }
       setMainView(nextView);
       resetLatencyComparison();
     },
@@ -442,6 +511,124 @@ export default function App() {
     [status, runCoalescedBacktest]
   );
 
+  const handleTogglePlay = useCallback(() => {
+    if (totalBars < 2) return;
+    if (mainView !== 'chart') {
+      setMainView('chart');
+    }
+    setIsPlaying((wasPlaying) => {
+      if (wasPlaying) return false;
+      setReplayCount((prev) => {
+        if (prev === null || prev >= totalBars) {
+          return Math.min(totalBars, Math.max(20, Math.min(60, Math.floor(totalBars * 0.05))));
+        }
+        return prev;
+      });
+      return true;
+    });
+  }, [totalBars, mainView]);
+
+  const handleReplayStep = useCallback(
+    (delta: number) => {
+      if (totalBars < 2) return;
+      setIsPlaying(false);
+      if (mainView !== 'chart') setMainView('chart');
+      setReplayCount((prev) => {
+        const current = prev ?? totalBars;
+        return Math.max(2, Math.min(totalBars, current + delta));
+      });
+    },
+    [totalBars, mainView]
+  );
+
+  const handleReplaySeek = useCallback(
+    (barCount: number) => {
+      if (totalBars < 2) return;
+      setIsPlaying(false);
+      if (mainView !== 'chart') setMainView('chart');
+      const clamped = Math.max(2, Math.min(totalBars, barCount));
+      setReplayCount(clamped >= totalBars ? null : clamped);
+    },
+    [totalBars, mainView]
+  );
+
+  const handleJumpStart = useCallback(() => {
+    if (totalBars < 2) return;
+    setIsPlaying(false);
+    if (mainView !== 'chart') setMainView('chart');
+    setReplayCount(Math.min(totalBars, Math.max(20, Math.min(60, Math.floor(totalBars * 0.05)))));
+  }, [totalBars, mainView]);
+
+  const handleExitReplay = useCallback(() => {
+    setIsPlaying(false);
+    setReplayCount(null);
+  }, []);
+
+  // Global terminal keyboard shortcuts: Space, 1/2/3, H, E, Left/Right, ?, Esc.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        if (guideOpen) {
+          setGuideOpen(false);
+        } else if (replayCount !== null || isPlaying) {
+          handleExitReplay();
+        }
+        return;
+      }
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setGuideOpen((prev) => !prev);
+        return;
+      }
+
+      if (guideOpen || status !== 'ready') return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if (e.key === '1') {
+        handleStrategyConfigChange(switchStrategyType(strategyConfigRef.current, 'ma_crossover'));
+      } else if (e.key === '2') {
+        handleStrategyConfigChange(switchStrategyType(strategyConfigRef.current, 'rsi_reversion'));
+      } else if (e.key === '3') {
+        handleStrategyConfigChange(
+          switchStrategyType(strategyConfigRef.current, 'bollinger_breakout')
+        );
+      } else if (e.key === 'h' || e.key === 'H') {
+        handleSwitchMainView(mainView === 'chart' ? 'heatmap' : 'chart');
+      } else if (e.key === 'e' || e.key === 'E') {
+        handleEngineModeChange(engineModeRef.current === 'wasm' ? 'js' : 'wasm');
+      } else if (e.key === 'ArrowLeft' && !isPlaying && mainView === 'chart') {
+        e.preventDefault();
+        handleReplayStep(-1);
+      } else if (e.key === 'ArrowRight' && !isPlaying && mainView === 'chart') {
+        e.preventDefault();
+        handleReplayStep(1);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    status,
+    guideOpen,
+    replayCount,
+    isPlaying,
+    mainView,
+    handleTogglePlay,
+    handleExitReplay,
+    handleReplayStep,
+    handleStrategyConfigChange,
+    handleSwitchMainView,
+    handleEngineModeChange,
+  ]);
+
   const handlePriceRangeChange = useCallback((range: LogicalRange | null) => {
     if (range) {
       equityChartRef.current?.setVisibleLogicalRange(range);
@@ -460,12 +647,16 @@ export default function App() {
       if (mainView !== 'chart') {
         setMainView('chart');
       }
+      if (replayCount !== null && trade.exitIndex >= replayCount) {
+        setIsPlaying(false);
+        setReplayCount(null);
+      }
       const range = priceChartRef.current?.focusTrade(trade.entryIndex, trade.exitIndex);
       if (range) {
         equityChartRef.current?.setVisibleLogicalRange(range);
       }
     },
-    [mainView]
+    [mainView, replayCount]
   );
 
   const handleResetSelection = useCallback(() => {
@@ -476,9 +667,27 @@ export default function App() {
 
   const metrics = result?.metrics ?? null;
   const trades = result?.trades ?? [];
+  const effectiveVisibleCount = replayCount ?? totalBars;
+  const isReplayActive = replayCount !== null && replayCount < totalBars;
+
+  const visibleTrades = useMemo(() => {
+    if (!isReplayActive) return trades;
+    return trades.filter((tr) => tr.exitIndex < effectiveVisibleCount);
+  }, [trades, isReplayActive, effectiveVisibleCount]);
+
+  const currentBarIdx = Math.max(0, effectiveVisibleCount - 1);
+  const currentTimestamp =
+    ohlcv && currentBarIdx < ohlcv.timestamps.length ? ohlcv.timestamps[currentBarIdx] : null;
+  const currentEquity =
+    result && currentBarIdx < result.equityCurve.length
+      ? result.equityCurve[currentBarIdx]
+      : null;
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090a0d] text-[#e5e7eb]">
+      {/* Quick Guide & Shortcuts Modal */}
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
       {/* Global Drag-and-Drop Overlay */}
       {windowDragActive && status === 'ready' && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#090a0d]/85 backdrop-blur-[1px]">
@@ -532,6 +741,7 @@ export default function App() {
                       ? 'bg-amber-500/15 font-semibold text-amber-300'
                       : 'text-[#8b93a6] hover:text-[#e5e7eb]'
                   }`}
+                  title="Candlestick & Indicator Chart (H)"
                 >
                   CHART
                 </button>
@@ -543,6 +753,7 @@ export default function App() {
                       ? 'bg-amber-500/15 font-semibold text-amber-300'
                       : 'text-[#8b93a6] hover:text-[#e5e7eb]'
                   }`}
+                  title="2D Parameter Optimization Heatmap (H)"
                 >
                   HEATMAP
                 </button>
@@ -565,18 +776,28 @@ export default function App() {
           </span>
         </div>
 
-        {/* Right Engine Switch & Live Latency Sparkline */}
+        {/* Right Engine Switch, Live Latency Sparkline & Guide */}
         <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
           {status === 'ready' ? (
-            <EngineSwitch
-              mode={engineMode}
-              wasmVersion={engineVersion}
-              disabled={isLoadingData}
-              history={latencyHistory}
-              lastWasmMs={lastWasmMs}
-              lastJsMs={lastJsMs}
-              onChangeMode={handleEngineModeChange}
-            />
+            <>
+              <EngineSwitch
+                mode={engineMode}
+                wasmVersion={engineVersion}
+                disabled={isLoadingData}
+                history={latencyHistory}
+                lastWasmMs={lastWasmMs}
+                lastJsMs={lastJsMs}
+                onChangeMode={handleEngineModeChange}
+              />
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className="border border-[#1e222b] bg-[#090a0d] px-2 py-0.5 text-[10px] tracking-wider text-[#9aa3b5] transition-colors hover:border-amber-500/50 hover:text-amber-300"
+                title="Quick Guide & Keyboard Shortcuts (?)"
+              >
+                ? GUIDE
+              </button>
+            </>
           ) : (
             <span
               className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] tracking-wider ${
@@ -648,6 +869,7 @@ export default function App() {
                     overlays={result?.overlays ?? null}
                     trades={trades}
                     datasetLabel={datasetLabel}
+                    visibleCount={replayCount ?? undefined}
                     onVisibleLogicalRangeChange={handlePriceRangeChange}
                   />
                 </div>
@@ -678,12 +900,13 @@ export default function App() {
                     timestamps={ohlcv?.timestamps ?? null}
                     equityCurve={result?.equityCurve ?? null}
                     initialCapital={strategyConfig.initialCapital}
+                    visibleCount={replayCount ?? undefined}
                     onVisibleLogicalRangeChange={handleEquityRangeChange}
                   />
                 </div>
                 <div className="min-h-0 lg:col-span-5">
                   <TradeTable
-                    trades={trades}
+                    trades={visibleTrades}
                     timestamps={ohlcv?.timestamps ?? null}
                     selectedIndex={selectedTradeIdx}
                     onSelectTrade={handleSelectTrade}
@@ -695,6 +918,26 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Bottom Market Replay Playback Toolbar */}
+      {status === 'ready' && (
+        <ReplayToolbar
+          totalBars={totalBars}
+          visibleCount={effectiveVisibleCount}
+          isPlaying={isPlaying}
+          isReplayActive={isReplayActive}
+          speed={replaySpeed}
+          currentTimestamp={currentTimestamp}
+          currentEquity={currentEquity}
+          disabled={isLoadingData}
+          onTogglePlay={handleTogglePlay}
+          onStep={handleReplayStep}
+          onSeek={handleReplaySeek}
+          onJumpStart={handleJumpStart}
+          onExitReplay={handleExitReplay}
+          onChangeSpeed={setReplaySpeed}
+        />
+      )}
     </div>
   );
 }

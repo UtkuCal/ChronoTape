@@ -35,6 +35,7 @@ export interface EquityChartProps {
   timestamps: Float64Array | null;
   equityCurve: Float64Array | null;
   initialCapital: number;
+  visibleCount?: number;
   onVisibleLogicalRangeChange?: (range: LogicalRange | null) => void;
 }
 
@@ -67,7 +68,7 @@ function formatEquity(val: number): string {
 }
 
 export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(function EquityChart(
-  { timestamps, equityCurve, initialCapital, onVisibleLogicalRangeChange },
+  { timestamps, equityCurve, initialCapital, visibleCount, onVisibleLogicalRangeChange },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -82,6 +83,14 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
 
   const timeToIndexRef = useRef<Map<number, number>>(new Map());
   const drawdownsRef = useRef<Float64Array>(new Float64Array(0));
+  const fullEquityDataRef = useRef<AreaData<Time>[]>([]);
+  const fullDrawdownDataRef = useRef<BaselineData<Time>[]>([]);
+  const renderedCountRef = useRef(0);
+  const prevSourceRef = useRef<{
+    timestamps: Float64Array | null;
+    equityCurve: Float64Array | null;
+    initialCapital: number;
+  } | null>(null);
   const timestampsRef = useRef<Float64Array | null>(timestamps);
   const equityRef = useRef<Float64Array | null>(equityCurve);
   const initialCapitalRef = useRef(initialCapital);
@@ -318,81 +327,120 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
     });
   }, [viewMode]);
 
-  // Populate Equity Curve and Underwater Drawdown data.
+  // Populate Equity Curve and Underwater Drawdown data (O(1) incremental forward Replay).
   useEffect(() => {
     const eqSeries = equitySeriesRef.current;
     const ddSeries = drawdownSeriesRef.current;
     if (!eqSeries || !ddSeries) return;
 
-    if (baselinePriceLineRef.current) {
-      eqSeries.removePriceLine(baselinePriceLineRef.current);
-      baselinePriceLineRef.current = null;
+    const prevSource = prevSourceRef.current;
+    const sourceChanged =
+      prevSource === null ||
+      prevSource.timestamps !== timestamps ||
+      prevSource.equityCurve !== equityCurve ||
+      prevSource.initialCapital !== initialCapital;
+
+    if (sourceChanged) {
+      prevSourceRef.current = { timestamps, equityCurve, initialCapital };
+      renderedCountRef.current = 0;
+
+      if (baselinePriceLineRef.current) {
+        eqSeries.removePriceLine(baselinePriceLineRef.current);
+        baselinePriceLineRef.current = null;
+      }
+
+      const lookup = new Map<number, number>();
+      if (!timestamps || !equityCurve || timestamps.length === 0 || equityCurve.length === 0) {
+        timeToIndexRef.current = lookup;
+        drawdownsRef.current = new Float64Array(0);
+        fullEquityDataRef.current = [];
+        fullDrawdownDataRef.current = [];
+        eqSeries.setData([]);
+        ddSeries.setData([]);
+        setHovered(null);
+        return;
+      }
+
+      const n = Math.min(timestamps.length, equityCurve.length);
+      const eqData: AreaData<Time>[] = new Array(n);
+      const ddData: BaselineData<Time>[] = new Array(n);
+      const ddArray = new Float64Array(n);
+
+      let peak = Math.max(initialCapital, equityCurve[0]);
+      for (let i = 0; i < n; i++) {
+        const ts = timestamps[i];
+        const time = ts as UTCTimestamp;
+        const eq = equityCurve[i];
+        if (eq > peak) {
+          peak = eq;
+        }
+        const ddPct = peak > 0 ? -((peak - eq) / peak) * 100 : 0;
+
+        lookup.set(ts, i);
+        ddArray[i] = ddPct;
+        eqData[i] = { time, value: eq };
+        ddData[i] = { time, value: ddPct };
+      }
+
+      timeToIndexRef.current = lookup;
+      drawdownsRef.current = ddArray;
+      fullEquityDataRef.current = eqData;
+      fullDrawdownDataRef.current = ddData;
+
+      const finalEq = equityCurve[n - 1];
+      const isProfitable = finalEq >= initialCapital;
+      eqSeries.applyOptions({
+        lineColor: isProfitable ? '#f59e0b' : '#ef4444',
+        topColor: isProfitable ? 'rgba(245, 158, 11, 0.22)' : 'rgba(239, 68, 68, 0.22)',
+        bottomColor: isProfitable ? 'rgba(245, 158, 11, 0.01)' : 'rgba(239, 68, 68, 0.01)',
+      });
+
+      if (initialCapital > 0) {
+        baselinePriceLineRef.current = eqSeries.createPriceLine({
+          price: initialCapital,
+          color: '#646d82',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: `INIT $${initialCapital.toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
+        });
+      }
     }
 
-    const lookup = new Map<number, number>();
-    if (!timestamps || !equityCurve || timestamps.length === 0 || equityCurve.length === 0) {
-      timeToIndexRef.current = lookup;
-      drawdownsRef.current = new Float64Array(0);
-      eqSeries.setData([]);
-      ddSeries.setData([]);
-      setHovered(null);
+    const eqData = fullEquityDataRef.current;
+    const ddData = fullDrawdownDataRef.current;
+    const n = eqData.length;
+    if (n === 0) return;
+
+    const targetCount =
+      visibleCount !== undefined ? Math.max(0, Math.min(n, visibleCount)) : n;
+    const prevCount = renderedCountRef.current;
+
+    if (!sourceChanged && prevCount > 0 && targetCount > prevCount && targetCount - prevCount <= 40) {
+      for (let i = prevCount; i < targetCount; i++) {
+        eqSeries.update(eqData[i]);
+        ddSeries.update(ddData[i]);
+      }
+      renderedCountRef.current = targetCount;
       return;
     }
 
-    const n = Math.min(timestamps.length, equityCurve.length);
-    const eqData: AreaData<Time>[] = new Array(n);
-    const ddData: BaselineData<Time>[] = new Array(n);
-    const ddArray = new Float64Array(n);
-
-    let peak = Math.max(initialCapital, equityCurve[0]);
-    for (let i = 0; i < n; i++) {
-      const ts = timestamps[i];
-      const time = ts as UTCTimestamp;
-      const eq = equityCurve[i];
-      if (eq > peak) {
-        peak = eq;
+    if (prevCount !== targetCount || sourceChanged) {
+      eqSeries.setData(targetCount === n ? eqData : eqData.slice(0, targetCount));
+      ddSeries.setData(targetCount === n ? ddData : ddData.slice(0, targetCount));
+      renderedCountRef.current = targetCount;
+      if (targetCount === n) {
+        chartRef.current?.timeScale().fitContent();
       }
-      const ddPct = peak > 0 ? -((peak - eq) / peak) * 100 : 0;
-
-      lookup.set(ts, i);
-      ddArray[i] = ddPct;
-      eqData[i] = { time, value: eq };
-      ddData[i] = { time, value: ddPct };
     }
-
-    timeToIndexRef.current = lookup;
-    drawdownsRef.current = ddArray;
-
-    const finalEq = equityCurve[n - 1];
-    const isProfitable = finalEq >= initialCapital;
-    eqSeries.applyOptions({
-      lineColor: isProfitable ? '#f59e0b' : '#ef4444',
-      topColor: isProfitable ? 'rgba(245, 158, 11, 0.22)' : 'rgba(239, 68, 68, 0.22)',
-      bottomColor: isProfitable ? 'rgba(245, 158, 11, 0.01)' : 'rgba(239, 68, 68, 0.01)',
-    });
-
-    eqSeries.setData(eqData);
-    ddSeries.setData(ddData);
-
-    if (initialCapital > 0) {
-      baselinePriceLineRef.current = eqSeries.createPriceLine({
-        price: initialCapital,
-        color: '#646d82',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
-        title: `INIT $${initialCapital.toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
-      });
-    }
-
-    chartRef.current?.timeScale().fitContent();
-  }, [timestamps, equityCurve, initialCapital]);
+  }, [timestamps, equityCurve, initialCapital, visibleCount]);
 
   const activeReadout = useMemo(() => {
     if (hovered) return hovered;
     if (!timestamps || !equityCurve) return null;
-    const n = Math.min(timestamps.length, equityCurve.length);
-    if (n === 0) return null;
+    const total = Math.min(timestamps.length, equityCurve.length);
+    if (total === 0) return null;
+    const n = visibleCount !== undefined ? Math.max(1, Math.min(total, visibleCount)) : total;
 
     // Recompute final-bar readout safely without depending on ref initialization order.
     let peak = Math.max(initialCapital, equityCurve[0]);
@@ -410,7 +458,7 @@ export const EquityChart = forwardRef<EquityChartHandle, EquityChartProps>(funct
       returnPct,
       drawdownPct: ddPct,
     };
-  }, [hovered, timestamps, equityCurve, initialCapital]);
+  }, [hovered, timestamps, equityCurve, initialCapital, visibleCount]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#090a0d]">

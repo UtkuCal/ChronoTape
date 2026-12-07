@@ -52,6 +52,7 @@ export interface PriceChartProps {
   overlays: IndicatorOverlays | null;
   trades: Trade[];
   datasetLabel?: string;
+  visibleCount?: number;
   onVisibleLogicalRangeChange?: (range: LogicalRange | null) => void;
 }
 
@@ -112,9 +113,11 @@ function formatVolume(val: number): string {
 
 function buildLineSeriesData(
   timestamps: Float64Array,
-  values: Float64Array
+  values: Float64Array,
+  limit?: number
 ): LineData<Time>[] {
-  const len = Math.min(timestamps.length, values.length);
+  const maxLen = Math.min(timestamps.length, values.length);
+  const len = limit !== undefined ? Math.min(maxLen, limit) : maxLen;
   const out: LineData<Time>[] = [];
   for (let i = 0; i < len; i++) {
     const v = values[i];
@@ -126,7 +129,15 @@ function buildLineSeriesData(
 }
 
 export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function PriceChart(
-  { ohlcv, strategyConfig, overlays, trades, datasetLabel = 'OHLCV', onVisibleLogicalRangeChange },
+  {
+    ohlcv,
+    strategyConfig,
+    overlays,
+    trades,
+    datasetLabel = 'OHLCV',
+    visibleCount,
+    onVisibleLogicalRangeChange,
+  },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -143,6 +154,20 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
 
   const ohlcvRef = useRef<OhlcvColumns | null>(ohlcv);
   const timeToIndexRef = useRef<Map<number, number>>(new Map());
+  const fullCandlesRef = useRef<CandlestickData<Time>[]>([]);
+  const fullVolumesRef = useRef<HistogramData<Time>[]>([]);
+  const renderedBarCountRef = useRef(0);
+  const prevOhlcvForBarsRef = useRef<OhlcvColumns | null>(null);
+  const renderedOverlayCountRef = useRef(0);
+  const prevOverlayDepsRef = useRef<{
+    ohlcv: OhlcvColumns | null;
+    overlays: IndicatorOverlays | null;
+    type: StrategyConfig['type'];
+    low: number;
+    high: number;
+    show: boolean;
+  } | null>(null);
+  const lastMarkerSigRef = useRef('');
   const isExternalSyncRef = useRef(false);
   const onRangeChangeRef = useRef(onVisibleLogicalRangeChange);
   onRangeChangeRef.current = onVisibleLogicalRangeChange;
@@ -422,51 +447,85 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     };
   }, [readoutFromIndex]);
 
-  // Populate candlestick & volume series when OHLCV dataset changes.
+  // Populate candlestick & volume series (O(1) incremental update during forward Replay).
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     if (!candleSeries || !volumeSeries) return;
 
-    const lookup = new Map<number, number>();
-    if (!ohlcv || ohlcv.timestamps.length === 0) {
+    const datasetChanged = prevOhlcvForBarsRef.current !== ohlcv;
+    if (datasetChanged) {
+      prevOhlcvForBarsRef.current = ohlcv;
+      renderedBarCountRef.current = 0;
+
+      const lookup = new Map<number, number>();
+      if (!ohlcv || ohlcv.timestamps.length === 0) {
+        timeToIndexRef.current = lookup;
+        fullCandlesRef.current = [];
+        fullVolumesRef.current = [];
+        candleSeries.setData([]);
+        volumeSeries.setData([]);
+        setHoveredBar(null);
+        return;
+      }
+
+      const n = ohlcv.timestamps.length;
+      const candles: CandlestickData<Time>[] = new Array(n);
+      const volumes: HistogramData<Time>[] = new Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const ts = ohlcv.timestamps[i];
+        const time = ts as UTCTimestamp;
+        const open = ohlcv.open[i];
+        const high = ohlcv.high[i];
+        const low = ohlcv.low[i];
+        const close = ohlcv.close[i];
+        const volume = ohlcv.volume[i];
+        const isUp = close >= open;
+
+        lookup.set(ts, i);
+        candles[i] = { time, open, high, low, close };
+        volumes[i] = {
+          time,
+          value: volume,
+          color: isUp ? 'rgba(16, 185, 129, 0.20)' : 'rgba(239, 68, 68, 0.20)',
+        };
+      }
+
       timeToIndexRef.current = lookup;
-      candleSeries.setData([]);
-      volumeSeries.setData([]);
-      setHoveredBar(null);
+      fullCandlesRef.current = candles;
+      fullVolumesRef.current = volumes;
+    }
+
+    const fullCandles = fullCandlesRef.current;
+    const fullVolumes = fullVolumesRef.current;
+    const n = fullCandles.length;
+    if (n === 0) return;
+
+    const targetCount =
+      visibleCount !== undefined ? Math.max(0, Math.min(n, visibleCount)) : n;
+    const prevCount = renderedBarCountRef.current;
+
+    if (!datasetChanged && prevCount > 0 && targetCount > prevCount && targetCount - prevCount <= 40) {
+      for (let i = prevCount; i < targetCount; i++) {
+        candleSeries.update(fullCandles[i]);
+        volumeSeries.update(fullVolumes[i]);
+      }
+      renderedBarCountRef.current = targetCount;
       return;
     }
 
-    const n = ohlcv.timestamps.length;
-    const candles: CandlestickData<Time>[] = new Array(n);
-    const volumes: HistogramData<Time>[] = new Array(n);
-
-    for (let i = 0; i < n; i++) {
-      const ts = ohlcv.timestamps[i];
-      const time = ts as UTCTimestamp;
-      const open = ohlcv.open[i];
-      const high = ohlcv.high[i];
-      const low = ohlcv.low[i];
-      const close = ohlcv.close[i];
-      const volume = ohlcv.volume[i];
-      const isUp = close >= open;
-
-      lookup.set(ts, i);
-      candles[i] = { time, open, high, low, close };
-      volumes[i] = {
-        time,
-        value: volume,
-        color: isUp ? 'rgba(16, 185, 129, 0.20)' : 'rgba(239, 68, 68, 0.20)',
-      };
+    if (prevCount !== targetCount || datasetChanged) {
+      candleSeries.setData(targetCount === n ? fullCandles : fullCandles.slice(0, targetCount));
+      volumeSeries.setData(targetCount === n ? fullVolumes : fullVolumes.slice(0, targetCount));
+      renderedBarCountRef.current = targetCount;
+      if (targetCount === n) {
+        chartRef.current?.timeScale().fitContent();
+      }
     }
+  }, [ohlcv, visibleCount]);
 
-    timeToIndexRef.current = lookup;
-    candleSeries.setData(candles);
-    volumeSeries.setData(volumes);
-    chartRef.current?.timeScale().fitContent();
-  }, [ohlcv]);
-
-  // Update strategy indicator overlay lines & RSI sub-band.
+  // Update strategy indicator overlay lines & RSI sub-band (O(1) incremental forward Replay).
   useEffect(() => {
     const lineA = lineARef.current;
     const lineB = lineBRef.current;
@@ -474,6 +533,77 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     const rsiSeries = rsiSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     if (!lineA || !lineB || !lineC || !rsiSeries || !volumeSeries) return;
+
+    const n = ohlcv?.timestamps.length ?? 0;
+    const targetCount =
+      visibleCount !== undefined ? Math.max(0, Math.min(n, visibleCount)) : n;
+
+    const prevDeps = prevOverlayDepsRef.current;
+    const depsUnchanged =
+      prevDeps !== null &&
+      prevDeps.ohlcv === ohlcv &&
+      prevDeps.overlays === overlays &&
+      prevDeps.type === strategyConfig.type &&
+      prevDeps.low === strategyConfig.thresholdLow &&
+      prevDeps.high === strategyConfig.thresholdHigh &&
+      prevDeps.show === showIndicators;
+
+    const prevCount = renderedOverlayCountRef.current;
+
+    if (
+      depsUnchanged &&
+      showIndicators &&
+      ohlcv &&
+      overlays &&
+      prevCount > 0 &&
+      targetCount > prevCount &&
+      targetCount - prevCount <= 40
+    ) {
+      const ts = ohlcv.timestamps;
+      if (strategyConfig.type === 'ma_crossover') {
+        for (let i = prevCount; i < targetCount; i++) {
+          const time = ts[i] as UTCTimestamp;
+          if (Number.isFinite(overlays.indicatorA[i])) {
+            lineA.update({ time, value: overlays.indicatorA[i] });
+          }
+          if (Number.isFinite(overlays.indicatorB[i])) {
+            lineB.update({ time, value: overlays.indicatorB[i] });
+          }
+        }
+      } else if (strategyConfig.type === 'bollinger_breakout') {
+        for (let i = prevCount; i < targetCount; i++) {
+          const time = ts[i] as UTCTimestamp;
+          if (Number.isFinite(overlays.bollingerMiddle[i])) {
+            lineA.update({ time, value: overlays.bollingerMiddle[i] });
+          }
+          if (Number.isFinite(overlays.bollingerUpper[i])) {
+            lineB.update({ time, value: overlays.bollingerUpper[i] });
+          }
+          if (Number.isFinite(overlays.bollingerLower[i])) {
+            lineC.update({ time, value: overlays.bollingerLower[i] });
+          }
+        }
+      } else {
+        for (let i = prevCount; i < targetCount; i++) {
+          const time = ts[i] as UTCTimestamp;
+          if (Number.isFinite(overlays.indicatorA[i])) {
+            rsiSeries.update({ time, value: overlays.indicatorA[i] });
+          }
+        }
+      }
+      renderedOverlayCountRef.current = targetCount;
+      return;
+    }
+
+    prevOverlayDepsRef.current = {
+      ohlcv,
+      overlays,
+      type: strategyConfig.type,
+      low: strategyConfig.thresholdLow,
+      high: strategyConfig.thresholdHigh,
+      show: showIndicators,
+    };
+    renderedOverlayCountRef.current = targetCount;
 
     if (rsiLowLineRef.current) {
       rsiSeries.removePriceLine(rsiLowLineRef.current);
@@ -484,7 +614,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       rsiHighLineRef.current = null;
     }
 
-    if (!showIndicators || !ohlcv || !overlays || ohlcv.timestamps.length === 0) {
+    if (!showIndicators || !ohlcv || !overlays || n === 0 || targetCount === 0) {
       lineA.setData([]);
       lineB.setData([]);
       lineC.setData([]);
@@ -504,8 +634,8 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         lineWidth: 2,
         lineStyle: LineStyle.Solid,
       });
-      lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA));
-      lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorB));
+      lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA, targetCount));
+      lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorB, targetCount));
       lineC.setData([]);
       rsiSeries.setData([]);
       volumeSeries.applyOptions({ visible: true });
@@ -525,18 +655,17 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
       });
-      lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerMiddle));
-      lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerUpper));
-      lineC.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerLower));
+      lineA.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerMiddle, targetCount));
+      lineB.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerUpper, targetCount));
+      lineC.setData(buildLineSeriesData(ohlcv.timestamps, overlays.bollingerLower, targetCount));
       rsiSeries.setData([]);
       volumeSeries.applyOptions({ visible: true });
     } else {
-      // RSI mode: render 0–100 RSI oscillator + oversold/overbought thresholds in the bottom band.
       lineA.setData([]);
       lineB.setData([]);
       lineC.setData([]);
       volumeSeries.applyOptions({ visible: false });
-      rsiSeries.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA));
+      rsiSeries.setData(buildLineSeriesData(ohlcv.timestamps, overlays.indicatorA, targetCount));
       rsiLowLineRef.current = rsiSeries.createPriceLine({
         price: strategyConfig.thresholdLow,
         color: 'rgba(16, 185, 129, 0.55)',
@@ -561,24 +690,29 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     strategyConfig.thresholdLow,
     strategyConfig.thresholdHigh,
     showIndicators,
+    visibleCount,
   ]);
 
-  // Update BUY / SELL trade markers.
+  // Update BUY / SELL trade markers (filtered to visibleCount during Replay, skip no-op updates).
   useEffect(() => {
     const plugin = markersPluginRef.current;
     if (!plugin) return;
 
     if (!showMarkers || !ohlcv || ohlcv.timestamps.length === 0 || trades.length === 0) {
-      plugin.setMarkers([]);
+      if (lastMarkerSigRef.current !== 'empty') {
+        lastMarkerSigRef.current = 'empty';
+        plugin.setMarkers([]);
+      }
       return;
     }
 
     const n = ohlcv.timestamps.length;
+    const limit = visibleCount !== undefined ? Math.max(0, Math.min(n, visibleCount)) : n;
     const rawMarkers: Array<{ sortOrder: number; marker: SeriesMarker<Time> }> = [];
 
     for (let i = 0; i < trades.length; i++) {
       const tr = trades[i];
-      if (tr.entryIndex < n) {
+      if (tr.entryIndex < limit) {
         const entryTime = ohlcv.timestamps[tr.entryIndex] as UTCTimestamp;
         rawMarkers.push({
           sortOrder: tr.entryIndex * 2,
@@ -592,7 +726,7 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
         });
       }
 
-      if (tr.exitIndex < n) {
+      if (tr.exitIndex < limit) {
         const exitTime = ohlcv.timestamps[tr.exitIndex] as UTCTimestamp;
         const { label, color } = exitMarkerTag(tr.exitReason);
         rawMarkers.push({
@@ -608,15 +742,24 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       }
     }
 
+    const lastSort = rawMarkers.length > 0 ? rawMarkers[rawMarkers.length - 1].sortOrder : -1;
+    const sig = `${ohlcv.timestamps[0]}:${trades.length}:${rawMarkers.length}:${lastSort}`;
+    if (sig === lastMarkerSigRef.current) return;
+    lastMarkerSigRef.current = sig;
+
     rawMarkers.sort((a, b) => a.sortOrder - b.sortOrder);
     plugin.setMarkers(rawMarkers.map((item) => item.marker));
-  }, [ohlcv, trades, showMarkers]);
+  }, [ohlcv, trades, showMarkers, visibleCount]);
 
   const activeReadout = useMemo(() => {
     if (hoveredBar) return hoveredBar;
     if (!ohlcv || ohlcv.timestamps.length === 0) return null;
-    return readoutFromIndex(ohlcv, ohlcv.timestamps.length - 1);
-  }, [hoveredBar, ohlcv, readoutFromIndex]);
+    const limit =
+      visibleCount !== undefined
+        ? Math.max(1, Math.min(ohlcv.timestamps.length, visibleCount))
+        : ohlcv.timestamps.length;
+    return readoutFromIndex(ohlcv, limit - 1);
+  }, [hoveredBar, ohlcv, visibleCount, readoutFromIndex]);
 
   const indicatorReadout = useMemo(() => {
     if (!activeReadout || !overlays) return null;
