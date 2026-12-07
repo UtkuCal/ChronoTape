@@ -415,20 +415,22 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
     rsiSeriesRef.current = rsiSeries;
     markersPluginRef.current = markersPlugin;
 
+    let resizeRaf = 0;
     const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) {
-          chart.applyOptions({
-            width: Math.floor(width),
-            height: Math.floor(height),
-          });
-        }
-      }
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const w = Math.floor(entry.contentRect.width);
+      const h = Math.floor(entry.contentRect.height);
+      if (w <= 0 || h <= 0) return;
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        chart.applyOptions({ width: w, height: h });
+      });
     });
     resizeObserver.observe(el);
 
     return () => {
+      cancelAnimationFrame(resizeRaf);
       chart.unsubscribeCrosshairMove(onCrosshairMove);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
       resizeObserver.disconnect();
@@ -444,6 +446,12 @@ export const PriceChart = forwardRef<PriceChartHandle, PriceChartProps>(function
       rsiLowLineRef.current = null;
       rsiHighLineRef.current = null;
       markersPluginRef.current = null;
+      // Reset render-cache refs so React StrictMode remounts repopulate all series cleanly.
+      prevOhlcvForBarsRef.current = null;
+      renderedBarCountRef.current = 0;
+      prevOverlayDepsRef.current = null;
+      renderedOverlayCountRef.current = 0;
+      lastMarkerSigRef.current = '';
     };
   }, [readoutFromIndex]);
 

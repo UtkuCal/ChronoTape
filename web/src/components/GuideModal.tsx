@@ -64,8 +64,9 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
             <p className="font-sans text-[12px] text-[#9aa3b5]">
               All math runs locally in a dual-target <strong className="text-[#e5e7eb]">C++20 WebAssembly</strong>{' '}
               Web Worker and can be switched live to a mathematically identical{' '}
-              <strong className="text-sky-300">Pure JS</strong> engine (`≤ 1e-6` parity) to compare
-              raw compute latency.
+              <strong className="text-sky-300">Pure JS</strong> engine (
+              <code className="font-mono text-[11px] text-[#cbd5e1]">≤ 1e-6</code> parity) to
+              compare raw compute latency.
             </p>
           </div>
 
@@ -83,20 +84,30 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
               </li>
               <li>
                 <span className="font-mono text-amber-400">2.</span> Open{' '}
-                <span className="font-mono text-amber-300">HEATMAP</span> (`H`) to sweep 400
-                parameter combinations at once, then click any green/amber cell to apply it.
+                <span className="font-mono text-amber-300">HEATMAP</span> (
+                <kbd className="border border-[#2c3240] bg-[#151820] px-1 font-mono text-[10px] text-amber-300">
+                  H
+                </kbd>
+                ) to sweep 400 parameter combinations at once, then click any green/amber cell to
+                apply it.
               </li>
               <li>
                 <span className="font-mono text-amber-400">3.</span> Click{' '}
                 <span className="font-mono text-amber-300">100K BENCH</span> and toggle{' '}
                 <span className="font-mono text-amber-300">C++ WASM</span> ↔{' '}
-                <span className="font-mono text-sky-300">PURE JS</span> (`E`) to inspect the live
-                speedup sparkline.
+                <span className="font-mono text-sky-300">PURE JS</span> (
+                <kbd className="border border-[#2c3240] bg-[#151820] px-1 font-mono text-[10px] text-amber-300">
+                  E
+                </kbd>
+                ) to inspect the live speedup sparkline.
               </li>
               <li>
                 <span className="font-mono text-amber-400">4.</span> Press{' '}
-                <span className="font-mono text-amber-300">Space</span> to watch Market Replay step
-                through historical bars at `1x–100x`.
+                <kbd className="border border-[#2c3240] bg-[#151820] px-1 font-mono text-[10px] text-amber-300">
+                  Space
+                </kbd>{' '}
+                to watch Market Replay step through historical bars at{' '}
+                <span className="font-mono text-[#e5e7eb]">1x–100x</span>.
               </li>
             </ol>
           </div>

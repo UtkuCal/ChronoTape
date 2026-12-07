@@ -119,21 +119,28 @@ export function HeatmapCanvas({
     return col !== null && row !== null ? { row, col } : null;
   }, [strategyConfig, preset]);
 
-  // Observe container dimensions for crisp HiDPI resizing.
+  // Observe container dimensions for crisp HiDPI resizing (RAF-wrapped to prevent observer loops).
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
 
+    let rafId = 0;
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) {
-          setSize({ width: Math.floor(width), height: Math.floor(height) });
-        }
-      }
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const w = Math.floor(entry.contentRect.width);
+      const h = Math.floor(entry.contentRect.height);
+      if (w <= 0 || h <= 0) return;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      });
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   // Render Canvas 2D heatmap matrix, axes, hatches, and highlights.
@@ -281,21 +288,31 @@ export function HeatmapCanvas({
     ctx.textAlign = 'center';
     ctx.fillText(preset.xLabel, PAD_LEFT + plotW / 2, PAD_TOP + plotH + 24);
 
-    // Draw Y-axis tick labels
+    // Draw Y-axis tick labels with minimum vertical spacing so top/hovered ticks never collide.
     ctx.font = "10px 'JetBrains Mono', Consolas, monospace";
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const yLabelEvery = Math.max(1, Math.ceil(16 / cellH));
+    const yLabelEvery = Math.max(1, Math.ceil(18 / cellH));
+    const hoveredCy =
+      hovered !== null ? PAD_TOP + (rows - 1 - hovered.row + 0.5) * cellH : Number.NaN;
+    let lastDrawnCy = Number.POSITIVE_INFINITY;
+
     for (let r = 0; r < rows; r++) {
       const isHoveredRow = hovered?.row === r;
-      if (!isHoveredRow && r % yLabelEvery !== 0 && r !== rows - 1) continue;
       const cy = PAD_TOP + (rows - 1 - r + 0.5) * cellH;
+      if (!isHoveredRow) {
+        const isRegularTick = r % yLabelEvery === 0 || r === rows - 1;
+        if (!isRegularTick) continue;
+        if (Math.abs(cy - lastDrawnCy) < 14) continue;
+        if (Number.isFinite(hoveredCy) && Math.abs(cy - hoveredCy) < 14) continue;
+      }
       ctx.fillStyle = isHoveredRow ? '#fbbf24' : '#8b93a6';
       ctx.fillText(
         formatGridParamValue(preset.yParam, preset.yValues[r] ?? 0),
         PAD_LEFT - 8,
         cy
       );
+      lastDrawnCy = cy;
     }
 
     // Y-axis rotated title
